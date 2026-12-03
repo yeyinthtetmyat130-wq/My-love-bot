@@ -10,7 +10,7 @@ bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
 # ကိုယ့် Telegram User ID
-OWNER_IDS = [7739378364] [7381085230]
+OWNER_IDS = [7739378364,7381085230]
 
 active_status = {}
 target_users = {}
@@ -77,7 +77,7 @@ def run_web():
 
 
 def spam_worker(chat_id, target_msg, target_user, target_name):
-  max_count = 220
+  max_count = 75
   count = 0
   mention = format_target(target_user, target_name)
 
@@ -100,10 +100,10 @@ def spam_worker(chat_id, target_msg, target_user, target_name):
           .get("parameters", {})
           .get("retry_after", 5)
       )
-      time.sleep(wait_sec + 0.1)
+      time.sleep(wait_sec + 1)
       continue
     except Exception:
-      time.sleep(0.1)
+      time.sleep(2)
       continue
 
     time.sleep(1.0)
@@ -148,6 +148,10 @@ def get_id(message):
 )
 def cmd_go(message):
   if not is_owner(message):
+    bot.reply_to(
+        message,
+        "သခင် Eliyan ဆီက ခွင့်ပြုချက်မရှိရင် ယင်ကောင်တောင်ပေးမနားဘူး ဖယ်စမ်း ဝေးဝေးသွား ရှုးရှုး မထိနဲ့",
+    )
     return
   chat_id = message.chat.id
   active_status[chat_id] = True
