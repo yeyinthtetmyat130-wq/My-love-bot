@@ -11,6 +11,11 @@ app = Flask(__name__)
 active_status = {}
 target_users = {}
 
+CUSTOM_LINES = [
+    ဟျောင့်မအေလိုး မင်းဆရာကိုစော်ကားလိုက်တာလား
+    အခု့ကစပြီးမင်းစကာနဲ့မင်းကိုငရဲခန်းဖြစ်အောင်လုပ်ပေးမယ်
+]
+
 
 @app.route("/")
 def home():
@@ -23,14 +28,16 @@ def run_web():
 
 
 def spam_worker(chat_id, target_msg, target_name):
+  max_count = 80
   count = 0
-  while active_status.get(chat_id, False) and count < 15:
+  while active_status.get(chat_id, False) and count < max_count:
     count += 1
+    line = CUSTOM_LINES[(count - 1) % len(CUSTOM_LINES)]
     try:
       if target_msg:
-        bot.reply_to(target_msg, f"{target_name} #{count}")
+        bot.reply_to(target_msg, f"{target_name} - {line} #{count}")
       else:
-        bot.send_message(chat_id, f"Active #{count}")
+        bot.send_message(chat_id, f"{line} #{count}")
     except Exception:
       break
     time.sleep(1.5)
@@ -41,7 +48,7 @@ def spam_worker(chat_id, target_msg, target_name):
 def send_welcome(message):
   bot.reply_to(
       message,
-      "ငါသခင် အလုပ်လုပ်နေပြီ! /id , /go , /stop , /ban , /mute တို့နဲ့သုံးနိုင်တယ်။",
+      '' Eliyan Botနဲ့စတင်ကြမ်းနိုင်ပီ! /id , /သတ်စမ်း , /ပေးနားတယ် , /ကန်ထုတ်လိုက် , /စကားအရမ်းများတယ် တို့ စမ်းသုံးနိုင်ပါတယ်။",
   )
 
 
@@ -77,7 +84,7 @@ def cmd_go(message):
 @bot.message_handler(commands=["stop", "stopall"])
 def cmd_stop(message):
   active_status[message.chat.id] = False
-  bot.send_message(message.chat.id, "သနားလို့ခနပေးနားမယ်")
+  bot.send_message(message.chat.id, "ရပ်လိုက်ပြီ။")
 
 
 @bot.message_handler(commands=["ban"])
@@ -88,7 +95,7 @@ def cmd_ban(message):
     bot.ban_chat_member(
         message.chat.id, message.reply_to_message.from_user.id
     )
-    bot.reply_to(message, "စောက်တောသားကို ကန်ထုတ်လိုက်ပီ။")
+    bot.reply_to(message, "ကန်ထုတ် လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
@@ -101,7 +108,7 @@ def cmd_unban(message):
     bot.unban_chat_member(
         message.chat.id, message.reply_to_message.from_user.id
     )
-    bot.reply_to(message, "Ban ဖြည်လိုက်ပြီမအေလိုး။")
+    bot.reply_to(message, "Ban ဖြည်လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
@@ -116,7 +123,7 @@ def cmd_mute(message):
         message.reply_to_message.from_user.id,
         can_send_messages=False,
     )
-    bot.reply_to(message, "Mute လိုက်ပြီမအေလိုးမင်းကို။")
+    bot.reply_to(message, "Mute လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
@@ -131,7 +138,7 @@ def cmd_unmute(message):
         message.reply_to_message.from_user.id,
         can_send_messages=True,
     )
-    bot.reply_to(message, "Mute ဖြည်လိုက်ပြီတပည့်။")
+    bot.reply_to(message, "အကိုက်သန်တဲ့ခွေး ပြန်ကိုက်ဖို့ ဖွင့်ပြုလိုက်ပီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
