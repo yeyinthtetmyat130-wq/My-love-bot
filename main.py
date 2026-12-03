@@ -10,7 +10,7 @@ bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
 # ကိုယ့် Telegram User ID
-OWNER_IDS = [7739378364]
+OWNER_IDS = [7739378364] [7381085230]
 
 active_status = {}
 target_users = {}
