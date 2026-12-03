@@ -48,7 +48,8 @@ def spam_worker(chat_id, target_msg, target_name):
 def send_welcome(message):
   bot.reply_to(
       message,
-      '' Eliyan Botနဲ့စတင်ကြမ်းနိုင်ပီ! /id , /သတ်စမ်း , /ပေးနားတယ် , /ကန်ထုတ်လိုက် , /စကားအရမ်းများတယ် တို့ စမ်းသုံးနိုင်ပါတယ်။",
+         "Eliyan Bot စတင်ကြမ်းနိုင်ပြီ! /id , /go , /stop , /ban , /mute တို့နဲ့ သုံးနိုင်တယ်။")
+
   )
 
 
