@@ -1,5 +1,6 @@
 import os
 import threading
+import time
 from flask import Flask
 import telebot
 
@@ -20,6 +21,19 @@ def home():
 def run_web():
   port = int(os.environ.get("PORT", 10000))
   app.run(host="0.0.0.0", port=port)
+def spam_worker(chat_id, target_msg, target_name):
+  count = 0
+  while active_status.get(chat_id, False) and count < 15:
+    count += 1
+    try:
+      if target_msg:
+        bot.reply_to(target_msg, f"{target_name} #{count}")
+      else:
+        bot.send_message(chat_id, f"Active #{count}")
+    except Exception:
+      break
+    time.sleep(1.5)
+  active_status[chat_id] = False
 
 
 # /start & /id
@@ -46,18 +60,12 @@ def get_id(message):
         f"Your ID: `{message.from_user.id}`\nChat ID: `{message.chat.id}`",
         parse_mode="Markdown",
     )
-
+    
 
 # /go & /stop
 @bot.message_handler(commands=["go", "attack"])
 def cmd_go(message):
-  active_status[message.chat.id] = True
-  if message.reply_to_message:
-    name = message.reply_to_message.from_user.first_name
-    bot.reply_to(message.reply_to_message, f"{name} ကို စတင်ပြီ!")
-  else:
-    bot.send_message(message.chat.id, "စတင်ပြီ! (/stop နဲ့ ရပ်နိုင်တယ်)")
-
+  
 
 @bot.message_handler(commands=["stop", "stopall"])
 def cmd_stop(message):
