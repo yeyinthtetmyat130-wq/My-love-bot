@@ -8,7 +8,6 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN")
 bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
-# State tracking
 active_status = {}
 target_users = {}
 
@@ -21,6 +20,8 @@ def home():
 def run_web():
   port = int(os.environ.get("PORT", 10000))
   app.run(host="0.0.0.0", port=port)
+
+
 def spam_worker(chat_id, target_msg, target_name):
   count = 0
   while active_status.get(chat_id, False) and count < 15:
@@ -36,12 +37,11 @@ def spam_worker(chat_id, target_msg, target_name):
   active_status[chat_id] = False
 
 
-# /start & /id
 @bot.message_handler(commands=["start"])
 def send_welcome(message):
   bot.reply_to(
       message,
-      "Bot အလုပ်လုပ်နေပါပြီ! /id , /go , /stop , /ban , /mute တို့ စမ်းသုံးနိုင်ပါတယ်။",
+      "ငါသခင် အလုပ်လုပ်နေပြီ! /id , /go , /stop , /ban , /mute တို့နဲ့သုံးနိုင်တယ်။",
   )
 
 
@@ -60,32 +60,26 @@ def get_id(message):
         f"Your ID: `{message.from_user.id}`\nChat ID: `{message.chat.id}`",
         parse_mode="Markdown",
     )
-    
 
-# /go & /stop
+
 @bot.message_handler(commands=["go", "attack"])
 def cmd_go(message):
-  @bot.message_handler(commands=["go", "attack"])
-def cmd_go(message):
-    chat_id = message.chat.id
-    active_status[chat_id] = True
-    target_msg = message.reply_to_message
-    target_name = target_msg.from_user.first_name if target_msg else ""
+  chat_id = message.chat.id
+  active_status[chat_id] = True
+  target_msg = message.reply_to_message
+  target_name = target_msg.from_user.first_name if target_msg else ""
 
-    threading.Thread(
-        target=spam_worker,
-        args=(chat_id, target_msg, target_name),
-        daemon=True
-    ).start()
+  threading.Thread(
+      target=spam_worker, args=(chat_id, target_msg, target_name), daemon=True
+  ).start()
 
 
 @bot.message_handler(commands=["stop", "stopall"])
 def cmd_stop(message):
   active_status[message.chat.id] = False
-  bot.send_message(message.chat.id, "ရပ်လိုက်ပြီ။")
+  bot.send_message(message.chat.id, "သနားလို့ခနပေးနားမယ်")
 
 
-# Admin commands: /ban, /unban, /mute, /unmute
 @bot.message_handler(commands=["ban"])
 def cmd_ban(message):
   if not message.reply_to_message:
@@ -94,9 +88,9 @@ def cmd_ban(message):
     bot.ban_chat_member(
         message.chat.id, message.reply_to_message.from_user.id
     )
-    bot.reply_to(message, "Ban လိုက်ပြီ။")
+    bot.reply_to(message, "စောက်တောသားကို ကန်ထုတ်လိုက်ပီ။")
   except Exception as e:
-    bot.reply_to(message, f"မရပါ (Bot ကို Admin ပေးထားရဲ့လား စစ်ပါ): {e}")
+    bot.reply_to(message, f"မရပါ: {e}")
 
 
 @bot.message_handler(commands=["unban"])
@@ -107,7 +101,7 @@ def cmd_unban(message):
     bot.unban_chat_member(
         message.chat.id, message.reply_to_message.from_user.id
     )
-    bot.reply_to(message, "Ban ဖြည်လိုက်ပြီ။")
+    bot.reply_to(message, "Ban ဖြည်လိုက်ပြီမအေလိုး။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
@@ -122,7 +116,7 @@ def cmd_mute(message):
         message.reply_to_message.from_user.id,
         can_send_messages=False,
     )
-    bot.reply_to(message, "Mute လိုက်ပြီ။")
+    bot.reply_to(message, "Mute လိုက်ပြီမအေလိုးမင်းကို။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
@@ -137,7 +131,7 @@ def cmd_unmute(message):
         message.reply_to_message.from_user.id,
         can_send_messages=True,
     )
-    bot.reply_to(message, "Mute ဖြည်လိုက်ပြီ။")
+    bot.reply_to(message, "Mute ဖြည်လိုက်ပြီတပည့်။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
