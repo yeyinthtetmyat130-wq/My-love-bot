@@ -49,7 +49,7 @@ def run_web():
 
 
 def spam_worker(chat_id, target_msg, target_name):
-  max_count = 100
+  max_count = 70
   count = 0
   while active_status.get(chat_id, False) and count < max_count:
     count += 1
@@ -70,7 +70,7 @@ def spam_worker(chat_id, target_msg, target_name):
     except Exception:
       time.sleep(2)
       continue
-    time.sleep(0.5)
+    time.sleep(0.8)
   active_status[chat_id] = False
 
 
