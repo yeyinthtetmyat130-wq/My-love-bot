@@ -65,7 +65,19 @@ def get_id(message):
 # /go & /stop
 @bot.message_handler(commands=["go", "attack"])
 def cmd_go(message):
-  
+  @bot.message_handler(commands=["go", "attack"])
+def cmd_go(message):
+    chat_id = message.chat.id
+    active_status[chat_id] = True
+    target_msg = message.reply_to_message
+    target_name = target_msg.from_user.first_name if target_msg else ""
+
+    threading.Thread(
+        target=spam_worker,
+        args=(chat_id, target_msg, target_name),
+        daemon=True
+    ).start()
+
 
 @bot.message_handler(commands=["stop", "stopall"])
 def cmd_stop(message):
