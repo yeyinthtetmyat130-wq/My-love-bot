@@ -70,7 +70,7 @@ def spam_worker(chat_id, target_msg, target_name):
     except Exception:
       time.sleep(2)
       continue
-    time.sleep(1.0)
+    time.sleep(0.1)
   active_status[chat_id] = False
 
 
