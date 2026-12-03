@@ -12,8 +12,8 @@ active_status = {}
 target_users = {}
 
 CUSTOM_LINES = [
-    "မအေလိုး",
-    "ဖာသယ်မသားစကားအရမ်းများတယ်",
+    "မအေလိုးသေးသေးလေး",
+    "အခု့မှဘာကိုကြောက်ပါပြီလဲ",
 ]
 
 
@@ -28,16 +28,16 @@ def run_web():
 
 
 def spam_worker(chat_id, target_msg, target_name):
-  max_count = 80
+  max_count = 100
   count = 0
   while active_status.get(chat_id, False) and count < max_count:
     count += 1
     line = CUSTOM_LINES[(count - 1) % len(CUSTOM_LINES)]
     try:
       if target_msg:
-        bot.reply_to(target_msg, f"{target_name} - {line} #{count}")
+        bot.reply_to(target_msg, f"{target_name} - {line}")
       else:
-        bot.send_message(chat_id, f"{line} #{count}")
+        bot.send_message(chat_id, f"{line}")
     except Exception:
       break
     time.sleep(1.5)
@@ -48,7 +48,7 @@ def spam_worker(chat_id, target_msg, target_name):
 def send_welcome(message):
   bot.reply_to(
       message,
-      "Eliyan Bot နဲ့စတင်ကြမ်းနိုင်ပီ! /id , /go , /stop , /ban , /mute တို့ သုံးနိုင်တယ်။",
+      "Bot အလုပ်လုပ်နေပါပြီ! /id , /go , /stop , /ban , /mute တို့ စမ်းသုံးနိုင်ပါတယ်။",
   )
 
 
@@ -84,7 +84,7 @@ def cmd_go(message):
 @bot.message_handler(commands=["stop", "stopall"])
 def cmd_stop(message):
   active_status[message.chat.id] = False
-  bot.send_message(message.chat.id, "ဟုတ်ကဲ့ဆရာ။")
+  bot.send_message(message.chat.id, "ရပ်လိုက်ပြီ။")
 
 
 @bot.message_handler(commands=["ban"])
