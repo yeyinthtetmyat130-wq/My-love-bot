@@ -16,26 +16,47 @@ CUSTOM_LINES = [
     "အခုမှဘာကိုကြောက်ပါပြီလဲ",
     "ဖာသယ်မသား ဇီဝင်ချွေပလိုက်မယ်",
     "အဲ့တော့မင်းအမေပြန်လိုးပြတော့မလို့လား",
-    "ငါ့ကိုဖားရင် အနေစားချောင်မယ်",
+    "အခုကတည်းက ငါ့ကိုဖားရင် အနေစားချောင်မယ်",
     "ဝက်စလိုး ရုပ်ဆိုး",
     "ဟျောင့်ပိုလီယိုဆို ဗျာဗျာလိုထူး",
     "တောဝက်မီးဖုတ် မင်းအမေစောက်ဖုတ်",
     "လိပ်ကြီး ဟော့ ဟော့",
     "မအေလိုးလား",
+    "1 2 3 ဆိုတာနဲ့ ကိုမေကိုဂျွန်းထိုးလိုးပြစ်",
     "ကျက်ထားတာတွေအကုန်ချရေးပြစ်",
+    "သွေးရူးသွေးတမ်းနဲ့ဘာတွေ ပွတ်ချိတ် ကိုက်နေတာလဲ",
+    "ရူပါလန်းလို့ ဆရာEliyanBotကို အတုခိုးချင်စိတ်ဖြ",
+    "အရမ်းနှေးနေတယ် လက်ကို speed ထပ်တိုးပီးရေး",
     "ဂုတ်ချိုးလိုးပစ်မယ်",
+    "အောက်ဆွဲခွေးသာသာကောင်တွေက",
     "ဖာသယ်မသား",
+    "မင်းအမေဖာသယ်မကိုမှားစားမိရင်တောင်လက်ညှိုးထိုး",
+    "ရည်ရွယ်ချက်ရှိရှိမင်းအမေကိုချစ်တယ်",
     "မလိမ်ဘူး မင်းတကယ်ရုပ်ဆိုးတယ်",
     "အသုံးမကျတဲ့ကောင်",
-    "ပါရမီပါမလာတဲ့ကောင်လား",
+    "ပါရမီပါမလာဘူးလား မြန်မြန်ရေးစမ်း",
+    "လိပ်လိုးခံရသလို အီစီအီစီလာရေးမနေနဲ့ မြန်မြန်ရေး",
+    "မအေလိုးဆရာEliyanကို ကိုးကွယ်ချင်စိတ်တွေရင်",
     "မသနားဘူးအဲ့တိုင်းရုန်းနေ",
-    "ရိုက်ဖားရေ",
-    "အလျော့ပေးရမလား",
-    "ဒူဝံကြယ်တွေလှတယ် မင်းအမေငါလိုး",
+    "ရိုက်ဖားရေ ဘယ်လိုရုန်းမလဲကြည့်နေတယ်",
+    "ငါ့ကိုဖားလိုက်ရင် အလျော့ပေးမယ်",
+    "ဒူဝံကြယ်တွေလွတ်တယ် မင်းအမေငါလိုး",
+    "ဂမိုင်းဂဒိုက်နဲ့ မှိုင်းမိသွားပီ ဒါကြောင့်မင်းအမေကိုငါ",
     "ဖာသယ်မသားလို့ခေါ်ရင်ထူးပစ်",
     "ဟျောင့်ဖာပိန်းမသား",
     "မအေလိုးတပည့်သေပြီလား",
+    "ချဉ်ဖက်ရေ ဒီထက်စောက်သုံးကျအောင်ရေးပါဟ",
+    "ခွေးခွေးခွေး မင်းဟာခွေး ငါလိုးမခွေး စောက်ခွေး",
 ]
+
+
+def format_target(target_user, target_name):
+  if not target_user:
+    return ""
+  if target_user.username:
+    return f"@{target_user.username}"
+  safe_name = (target_name or "User").replace("[", "").replace("]", "")
+  return f"[{safe_name}](tg://user?id={target_user.id})"
 
 
 @app.route("/")
@@ -48,29 +69,38 @@ def run_web():
   app.run(host="0.0.0.0", port=port)
 
 
-def spam_worker(chat_id, target_msg, target_name):
-  max_count = 200
+def spam_worker(chat_id, target_msg, target_user, target_name):
+  max_count = 150
   count = 0
+  mention = format_target(target_user, target_name)
+
   while active_status.get(chat_id, False) and count < max_count:
     count += 1
     line = random.choice(CUSTOM_LINES)
+    text = f"{mention} {line}".strip() if mention else line
+    parse_mode = (
+        "Markdown" if (mention and not mention.startswith("@")) else None
+    )
+
     try:
       if target_msg:
-        bot.reply_to(target_msg, f"{target_name} - {line}")
+        bot.reply_to(target_msg, text, parse_mode=parse_mode)
       else:
-        bot.send_message(chat_id, f"{line}")
+        bot.send_message(chat_id, text, parse_mode=parse_mode)
     except telebot.apihelper.ApiTelegramException as e:
       wait_sec = (
           getattr(e, "result_json", {})
           .get("parameters", {})
           .get("retry_after", 5)
       )
-      time.sleep(wait_sec + 0.1)
+      time.sleep(wait_sec + 1)
       continue
     except Exception:
       time.sleep(0.1)
       continue
-    time.sleep(0.1)
+
+    time.sleep(1.0)
+
   active_status[chat_id] = False
 
 
@@ -78,7 +108,7 @@ def spam_worker(chat_id, target_msg, target_name):
 def send_welcome(message):
   bot.reply_to(
       message,
-      "Eliyan Bot အလုပ်လုပ်နေပါပြီ! /id , /နင်းလိုက်စမ်း , /တော်ပြီ , /ban , /mute တို့ စမ်းသုံးနိုင်ပါတယ်။",
+      "Bot အလုပ်လုပ်နေပါပြီ! /id , /နင်းလိုက်စမ်း , /တော်ပြီ , /ban , /mute တို့ စမ်းသုံးနိုင်ပါတယ်။",
   )
 
 
@@ -108,11 +138,17 @@ def get_id(message):
 def cmd_go(message):
   chat_id = message.chat.id
   active_status[chat_id] = True
+
   target_msg = message.reply_to_message
-  target_name = target_msg.from_user.first_name if target_msg else ""
+  target_user = target_msg.from_user if target_msg else None
+  target_name = target_user.first_name if target_user else ""
+  if target_user:
+    target_users[chat_id] = target_user.id
 
   threading.Thread(
-      target=spam_worker, args=(chat_id, target_msg, target_name), daemon=True
+      target=spam_worker,
+      args=(chat_id, target_msg, target_user, target_name),
+      daemon=True,
   ).start()
 
 
@@ -124,7 +160,7 @@ def cmd_go(message):
 )
 def cmd_stop(message):
   active_status[message.chat.id] = False
-  bot.send_message(message.chat.id, "ဟုတ်ကဲ့ဆရာ။")
+  bot.send_message(message.chat.id, "ရပ်လိုက်ပြီ။")
 
 
 @bot.message_handler(commands=["ban"])
@@ -135,7 +171,7 @@ def cmd_ban(message):
     bot.ban_chat_member(
         message.chat.id, message.reply_to_message.from_user.id
     )
-    bot.reply_to(message, "ဒီနယ်ပယ်နဲ့မတန်လို့ကန်ထုတ်တာကွာ ကန်ထုတ်ပလိုက်ပါပြီ။")
+    bot.reply_to(message, "Ban လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
@@ -148,7 +184,7 @@ def cmd_unban(message):
     bot.unban_chat_member(
         message.chat.id, message.reply_to_message.from_user.id
     )
-    bot.reply_to(message, "​မမကိုချစ်လို့ဖြည်ပေးတာ။")
+    bot.reply_to(message, "Ban ဖြည်လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
@@ -163,7 +199,7 @@ def cmd_mute(message):
         message.reply_to_message.from_user.id,
         can_send_messages=False,
     )
-    bot.reply_to(message, "ဟောင်လို့ရပြီ။")
+    bot.reply_to(message, "Mute လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
@@ -178,7 +214,7 @@ def cmd_unmute(message):
         message.reply_to_message.from_user.id,
         can_send_messages=True,
     )
-    bot.reply_to(message, "ဟောင်လို့ရပြီ။")
+    bot.reply_to(message, "Mute ဖြည်လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
