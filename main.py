@@ -65,10 +65,10 @@ def spam_worker(chat_id, target_msg, target_name):
           .get("parameters", {})
           .get("retry_after", 5)
       )
-      time.sleep(wait_sec + 1.0)
+      time.sleep(wait_sec + 0.1)
       continue
     except Exception:
-      time.sleep(2)
+      time.sleep(0.1)
       continue
     time.sleep(0.1)
   active_status[chat_id] = False
