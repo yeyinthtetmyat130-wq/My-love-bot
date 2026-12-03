@@ -12,8 +12,8 @@ active_status = {}
 target_users = {}
 
 CUSTOM_LINES = [
-   #1 "ဟျောင့်မအေလိုး မင်းဆရာကိုစော်ကားလိုက်တာလား" 
-    #2  "အခု့ကစပြီးမင်းစကာနဲ့မင်းကိုငရဲခန်းဖြစ်အောင်လုပ်ပေးမယ်"
+    "မအေလိုး ၁",
+    "ဖာသယ်မသားစကားအရမ်းများတယ် ၂",
 ]
 
 
@@ -48,9 +48,8 @@ def spam_worker(chat_id, target_msg, target_name):
 def send_welcome(message):
   bot.reply_to(
       message,
-         "Eliyan Bot စတင်ကြမ်းနိုင်ပြီ! /id , /go , /stop , /ban , /mute တို့နဲ့ သုံးနိုင်တယ်။")
-
-  
+      "Eliyan Bot နဲ့စတင်ကြမ်းနိုင်ပီ! /id , /go , /stop , /ban , /mute တို့ သုံးနိုင်တယ်။",
+  )
 
 
 @bot.message_handler(commands=["id"])
@@ -85,7 +84,7 @@ def cmd_go(message):
 @bot.message_handler(commands=["stop", "stopall"])
 def cmd_stop(message):
   active_status[message.chat.id] = False
-  bot.send_message(message.chat.id, "ရပ်လိုက်ပြီ။")
+  bot.send_message(message.chat.id, "ဟုတ်ကဲ့ဆရာ။")
 
 
 @bot.message_handler(commands=["ban"])
@@ -96,7 +95,7 @@ def cmd_ban(message):
     bot.ban_chat_member(
         message.chat.id, message.reply_to_message.from_user.id
     )
-    bot.reply_to(message, "ကန်ထုတ် လိုက်ပြီ။")
+    bot.reply_to(message, "Ban လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
@@ -139,7 +138,7 @@ def cmd_unmute(message):
         message.reply_to_message.from_user.id,
         can_send_messages=True,
     )
-    bot.reply_to(message, "အကိုက်သန်တဲ့ခွေး ပြန်ကိုက်ဖို့ ဖွင့်ပြုလိုက်ပီ။")
+    bot.reply_to(message, "Mute ဖြည်လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
 
