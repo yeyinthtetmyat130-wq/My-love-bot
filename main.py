@@ -46,10 +46,16 @@ def spam_worker(chat_id, target_msg, target_name):
         bot.reply_to(target_msg, f"{target_name} - {line}")
       else:
         bot.send_message(chat_id, f"{line}")
+    except telebot.apihelper.ApiTelegramException as e:
+      wait_sec = getattr(e, "result_json", {}).get("parameters", {}).get("retry_after", 5)
+      time.sleep(wait_sec + 1)
+      continue
     except Exception:
-      break
-    time.sleep(0.8)
+      time.sleep(2)
+      continue
+    time.sleep(1.2)
   active_status[chat_id] = False
+
 
 
 @bot.message_handler(commands=["start"])
