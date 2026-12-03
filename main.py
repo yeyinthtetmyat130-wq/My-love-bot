@@ -9,6 +9,9 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN")
 bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
+# ကိုယ့် Telegram User ID
+OWNER_IDS = [7739378364]
+
 active_status = {}
 target_users = {}
 
@@ -50,6 +53,10 @@ CUSTOM_LINES = [
 ]
 
 
+def is_owner(message):
+  return message.from_user is not None and message.from_user.id in OWNER_IDS
+
+
 def format_target(target_user, target_name):
   if not target_user:
     return ""
@@ -70,7 +77,7 @@ def run_web():
 
 
 def spam_worker(chat_id, target_msg, target_user, target_name):
-  max_count = 150
+  max_count = 220
   count = 0
   mention = format_target(target_user, target_name)
 
@@ -93,7 +100,7 @@ def spam_worker(chat_id, target_msg, target_user, target_name):
           .get("parameters", {})
           .get("retry_after", 5)
       )
-      time.sleep(wait_sec + 1)
+      time.sleep(wait_sec + 0.1)
       continue
     except Exception:
       time.sleep(0.1)
@@ -106,6 +113,8 @@ def spam_worker(chat_id, target_msg, target_user, target_name):
 
 @bot.message_handler(commands=["start"])
 def send_welcome(message):
+  if not is_owner(message):
+    return
   bot.reply_to(
       message,
       "Bot အလုပ်လုပ်နေပါပြီ! /id , /နင်းလိုက်စမ်း , /တော်ပြီ , /ban , /mute တို့ စမ်းသုံးနိုင်ပါတယ်။",
@@ -114,6 +123,8 @@ def send_welcome(message):
 
 @bot.message_handler(commands=["id"])
 def get_id(message):
+  if not is_owner(message):
+    return
   if message.reply_to_message:
     u = message.reply_to_message.from_user
     bot.reply_to(
@@ -136,6 +147,8 @@ def get_id(message):
     )
 )
 def cmd_go(message):
+  if not is_owner(message):
+    return
   chat_id = message.chat.id
   active_status[chat_id] = True
 
@@ -159,12 +172,16 @@ def cmd_go(message):
     )
 )
 def cmd_stop(message):
+  if not is_owner(message):
+    return
   active_status[message.chat.id] = False
   bot.send_message(message.chat.id, "ရပ်လိုက်ပြီ။")
 
 
 @bot.message_handler(commands=["ban"])
 def cmd_ban(message):
+  if not is_owner(message):
+    return
   if not message.reply_to_message:
     return bot.reply_to(message, "Ban မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
   try:
@@ -178,6 +195,8 @@ def cmd_ban(message):
 
 @bot.message_handler(commands=["unban"])
 def cmd_unban(message):
+  if not is_owner(message):
+    return
   if not message.reply_to_message:
     return bot.reply_to(message, "Unban မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
   try:
@@ -191,6 +210,8 @@ def cmd_unban(message):
 
 @bot.message_handler(commands=["mute"])
 def cmd_mute(message):
+  if not is_owner(message):
+    return
   if not message.reply_to_message:
     return bot.reply_to(message, "Mute မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
   try:
@@ -206,6 +227,8 @@ def cmd_mute(message):
 
 @bot.message_handler(commands=["unmute"])
 def cmd_unmute(message):
+  if not is_owner(message):
+    return
   if not message.reply_to_message:
     return bot.reply_to(message, "Unmute မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
   try:
