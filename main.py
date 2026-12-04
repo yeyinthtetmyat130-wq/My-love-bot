@@ -143,26 +143,23 @@ def _send_bc_message(gid, text):
       return False
 
 
-def _broadcast_worker(chat_id, reply_msg_id, announcement):
+def _broadcast_worker(chat_id, announcement):
   targets = get_tracked_groups()
   if not targets:
-    bot.reply_to(
-        telebot.types.Message(
-            message_id=reply_msg_id,
-            from_user=None,
-            date=0,
-            chat=telebot.types.Chat(id=chat_id, type="private"),
-            content_type="text",
-            options={},
-            json_string="",
-        )
-        if False
-        else None
-    )
-    bot.send_message(chat_id, "မှတ်ထားတဲ့ Group မရှိသေးပါ။")
+    try:
+      bot.send_message(
+          chat_id,
+          "မှတ်ထားတဲ့ Group မရှိသေးပါ။ Bot ရှိနေတဲ့ Group ထဲမှာ message တစ်ခုခု ပို့ပေးပါ။",
+      )
+    except Exception:
+      pass
     return
 
-  bot.send_message(chat_id, f"Group {len(targets)} ခုဆီ ပို့နေပါတယ်...")
+  try:
+    bot.send_message(chat_id, f"Group {len(targets)} ခုဆီ ပို့နေပါတယ်...")
+  except Exception:
+    pass
+
   sent = 0
   failed = 0
 
@@ -173,9 +170,13 @@ def _broadcast_worker(chat_id, reply_msg_id, announcement):
       failed += 1
     time.sleep(BROADCAST_DELAY)
 
-  bot.send_message(
-      chat_id, f"ကြေငြာပို့ပြီးပါပြီ — ရောက်သွားတာ {sent} ခု၊ မရောက်တာ {failed} ခု။"
-  )
+  try:
+    bot.send_message(
+        chat_id,
+        f"ကြေငြာပို့ပြီးပါပြီ — ရောက်သွားတာ {sent} ခု၊ မရောက်တာ {failed} ခု။",
+    )
+  except Exception:
+    pass
 
 
 def spam_worker(chat_id, target_msg, target_user, target_name):
@@ -284,7 +285,7 @@ def cmd_bc(message):
 
   threading.Thread(
       target=_broadcast_worker,
-      args=(message.chat.id, message.message_id, announcement),
+      args=(message.chat.id, announcement),
       daemon=True,
   ).start()
 
@@ -407,6 +408,15 @@ def _silent_group_tracker(message):
   track_group(message.chat.id, remove=False)
 
 
+def run_polling():
+  while True:
+    try:
+      bot.infinity_polling(skip_pending=True, timeout=25, long_polling_timeout=20)
+    except Exception as e:
+      print(f"Polling error: {e}")
+      time.sleep(3)
+
+
 if __name__ == "__main__":
   threading.Thread(target=run_web, daemon=True).start()
-  bot.infinity_polling(skip_pending=True)
+  run_polling()
