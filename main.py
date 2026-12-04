@@ -14,7 +14,7 @@ app = Flask(__name__)
 OWNER_IDS = [7739378364, 7381085230]
 
 GROUPS_FILE = "groups.json"
-BROADCAST_DELAY = 1.5
+BROADCAST_DELAY = 0.6
 groups_lock = threading.Lock()
 
 
