@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import threading
@@ -10,7 +11,53 @@ bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
 # ကိုယ့် Telegram User ID
-OWNER_IDS = [7739378364,7381085230]
+OWNER_IDS = [7739378364, 7381085230]
+
+GROUPS_FILE = "groups.json"
+BROADCAST_DELAY = 1.5
+groups_lock = threading.Lock()
+
+
+def load_groups():
+  if not os.path.exists(GROUPS_FILE):
+    return set()
+  try:
+    with open(GROUPS_FILE, "r", encoding="utf-8") as f:
+      data = json.load(f)
+      return set(int(x) for x in data)
+  except Exception:
+    return set()
+
+
+def save_groups(groups_set):
+  try:
+    with open(GROUPS_FILE, "w", encoding="utf-8") as f:
+      json.dump(sorted(list(groups_set)), f, indent=2)
+  except Exception:
+    pass
+
+
+known_groups = load_groups()
+
+
+def track_group(chat_id, remove=False):
+  if chat_id is None:
+    return
+  with groups_lock:
+    if remove:
+      if chat_id in known_groups:
+        known_groups.discard(chat_id)
+        save_groups(known_groups)
+    else:
+      if chat_id not in known_groups:
+        known_groups.add(chat_id)
+        save_groups(known_groups)
+
+
+def get_tracked_groups():
+  with groups_lock:
+    return list(known_groups)
+
 
 active_status = {}
 target_users = {}
@@ -76,6 +123,61 @@ def run_web():
   app.run(host="0.0.0.0", port=port)
 
 
+def _send_bc_message(gid, text):
+  while True:
+    try:
+      bot.send_message(gid, text)
+      return True
+    except telebot.apihelper.ApiTelegramException as e:
+      err_code = getattr(e, "error_code", None)
+      if err_code == 429:
+        wait_sec = (
+            getattr(e, "result_json", {})
+            .get("parameters", {})
+            .get("retry_after", 5)
+        )
+        time.sleep(wait_sec + 0.2)
+        continue
+      return False
+    except Exception:
+      return False
+
+
+def _broadcast_worker(chat_id, reply_msg_id, announcement):
+  targets = get_tracked_groups()
+  if not targets:
+    bot.reply_to(
+        telebot.types.Message(
+            message_id=reply_msg_id,
+            from_user=None,
+            date=0,
+            chat=telebot.types.Chat(id=chat_id, type="private"),
+            content_type="text",
+            options={},
+            json_string="",
+        )
+        if False
+        else None
+    )
+    bot.send_message(chat_id, "မှတ်ထားတဲ့ Group မရှိသေးပါ။")
+    return
+
+  bot.send_message(chat_id, f"Group {len(targets)} ခုဆီ ပို့နေပါတယ်...")
+  sent = 0
+  failed = 0
+
+  for gid in targets:
+    if _send_bc_message(gid, announcement):
+      sent += 1
+    else:
+      failed += 1
+    time.sleep(BROADCAST_DELAY)
+
+  bot.send_message(
+      chat_id, f"ကြေငြာပို့ပြီးပါပြီ — ရောက်သွားတာ {sent} ခု၊ မရောက်တာ {failed} ခု။"
+  )
+
+
 def spam_worker(chat_id, target_msg, target_user, target_name):
   max_count = 75
   count = 0
@@ -111,18 +213,33 @@ def spam_worker(chat_id, target_msg, target_user, target_name):
   active_status[chat_id] = False
 
 
+@bot.my_chat_member_handler()
+def handle_my_chat_member(update):
+  chat = update.chat
+  if chat and chat.type in ("group", "supergroup"):
+    new_status = update.new_chat_member.status if update.new_chat_member else ""
+    if new_status in ("member", "administrator"):
+      track_group(chat.id, remove=False)
+    elif new_status in ("left", "kicked"):
+      track_group(chat.id, remove=True)
+
+
 @bot.message_handler(commands=["start"])
 def send_welcome(message):
+  if message.chat and message.chat.type in ("group", "supergroup"):
+    track_group(message.chat.id, remove=False)
   if not is_owner(message):
     return
   bot.reply_to(
       message,
-      "Eliyan Bot အလုပ်လုပ်နေပါပြီ! /id , /နင်းလိုက်စမ်း , /တော်ပြီ , /ban , /mute တို့ စမ်းသုံးနိုင်ပါတယ်။",
+      "Eliyan Bot အလုပ်လုပ်နေပါပြီ! /id , /နင်းလိုက်စမ်း , /တော်ပြီ , /bc , /ban , /mute တို့ စမ်းသုံးနိုင်ပါတယ်။",
   )
 
 
 @bot.message_handler(commands=["id"])
 def get_id(message):
+  if message.chat and message.chat.type in ("group", "supergroup"):
+    track_group(message.chat.id, remove=False)
   if not is_owner(message):
     return
   if message.reply_to_message:
@@ -143,10 +260,44 @@ def get_id(message):
 @bot.message_handler(
     func=lambda m: (
         m.text is not None
+        and m.text.strip().split()[0].split("@")[0] == "/bc"
+    )
+)
+def cmd_bc(message):
+  if message.chat and message.chat.type in ("group", "supergroup"):
+    track_group(message.chat.id, remove=False)
+  if not is_owner(message):
+    return
+
+  parts = message.text.strip().split(maxsplit=1)
+  announcement = parts[1].strip() if len(parts) > 1 else ""
+  if (
+      not announcement
+      and message.reply_to_message
+      and message.reply_to_message.text
+  ):
+    announcement = message.reply_to_message.text.strip()
+
+  if not announcement:
+    bot.reply_to(message, "ကြေငြာစာ ထည့်ပို့ပါ — ဥပမာ `/bc ကိုကို`", parse_mode="Markdown")
+    return
+
+  threading.Thread(
+      target=_broadcast_worker,
+      args=(message.chat.id, message.message_id, announcement),
+      daemon=True,
+  ).start()
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
         and m.text.strip().split()[0].split("@")[0] == "/နင်းလိုက်စမ်း"
     )
 )
 def cmd_go(message):
+  if message.chat and message.chat.type in ("group", "supergroup"):
+    track_group(message.chat.id, remove=False)
   if not is_owner(message):
     bot.reply_to(
         message,
@@ -176,6 +327,8 @@ def cmd_go(message):
     )
 )
 def cmd_stop(message):
+  if message.chat and message.chat.type in ("group", "supergroup"):
+    track_group(message.chat.id, remove=False)
   if not is_owner(message):
     return
   active_status[message.chat.id] = False
@@ -244,6 +397,14 @@ def cmd_unmute(message):
     bot.reply_to(message, "Mute ဖြည်လိုက်ပြီ။")
   except Exception as e:
     bot.reply_to(message, f"မရပါ: {e}")
+
+
+@bot.message_handler(
+    func=lambda m: m.chat is not None and m.chat.type in ("group", "supergroup"),
+    content_types=["text", "photo", "video", "sticker", "document", "voice", "audio", "animation"],
+)
+def _silent_group_tracker(message):
+  track_group(message.chat.id, remove=False)
 
 
 if __name__ == "__main__":
