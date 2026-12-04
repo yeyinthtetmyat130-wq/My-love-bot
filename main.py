@@ -1,13 +1,15 @@
 import json
 import os
-import random
 import threading
 import time
 from flask import Flask
 import telebot
 
-BOT_TOKEN = os.environ.get("BOT_TOKEN")
-bot = telebot.TeleBot(BOT_TOKEN)
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+if not BOT_TOKEN:
+  print("ERROR: BOT_TOKEN environment variable is missing!")
+
+bot = telebot.TeleBot(BOT_TOKEN, parse_mode=None)
 app = Flask(__name__)
 
 # ခွင့်ပြုထားတဲ့ Owner User ID များ
@@ -129,7 +131,11 @@ def _format_mention(user):
     return ""
   if getattr(user, "username", None):
     return f"@{user.username}"
-  name = (getattr(user, "first_name", None) or "User").replace("[", "").replace("]", "")
+  name = (
+      (getattr(user, "first_name", None) or "User")
+      .replace("[", "")
+      .replace("]", "")
+  )
   return f"[{name}](tg://user?id={user.id})"
 
 
@@ -318,7 +324,9 @@ def run_web():
 def handle_my_chat_member(update):
   chat = update.chat
   if chat and chat.type in ("group", "supergroup"):
-    new_status = update.new_chat_member.status if update.new_chat_member else ""
+    new_status = (
+        update.new_chat_member.status if update.new_chat_member else ""
+    )
     if new_status in ("member", "administrator"):
       track_group(chat.id, remove=False)
     elif new_status in ("left", "kicked"):
@@ -333,7 +341,7 @@ def cmd_start(message):
   if _is_owner(message):
     bot.reply_to(
         message,
-        "Eliyan Bot အဆင်သင့်ဖြစ်ပါပြီ! Command များ စမ်းသုံးနိုင်ပါတယ်။",
+        "Eliyan Bot စတင်အသက်ဝင်နေပါပြီ Permissions တောင်းပြီး အမိုက်စား Commandတွေနဲ့ ကြမ်းပလိုက်တော့",
     )
     return
 
@@ -750,7 +758,6 @@ def cmd_settarget(message):
 @bot.message_handler(
     func=lambda m: m.chat is not None and m.chat.type in ("group", "supergroup"),
     content_types=[
-        "text",
         "photo",
         "video",
         "sticker",
@@ -760,7 +767,26 @@ def cmd_settarget(message):
         "animation",
     ],
 )
-def _group_tracker_and_watcher(message):
+def _group_media_tracker(message):
+  track_group(message.chat.id, remove=False)
+  if (
+      message.from_user
+      and message.from_user.id in watched_users
+      and message.from_user.id not in OWNER_IDS
+  ):
+    mention = _format_mention(message.from_user)
+    threading.Thread(
+        target=_watch_worker,
+        args=(message.chat.id, message.message_id, mention),
+        daemon=True,
+    ).start()
+
+
+@bot.message_handler(
+    func=lambda m: m.chat is not None and m.chat.type in ("group", "supergroup"),
+    content_types=["text"],
+)
+def _group_text_tracker_and_watcher(message):
   track_group(message.chat.id, remove=False)
   if (
       message.from_user
@@ -776,8 +802,13 @@ def _group_tracker_and_watcher(message):
 
 
 def run_polling():
+  if not BOT_TOKEN:
+    while True:
+      print("Waiting for BOT_TOKEN...")
+      time.sleep(10)
   while True:
     try:
+      print("Starting bot polling...")
       bot.infinity_polling(
           skip_pending=True, timeout=25, long_polling_timeout=20
       )
