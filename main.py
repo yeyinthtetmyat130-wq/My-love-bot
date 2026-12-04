@@ -1,26 +1,64 @@
+import json
 import os
-import asyncio
-from aiohttp import web
-from telethon import TelegramClient, events
-from telethon.sessions import StringSession
-from telethon.errors import FloodWaitError
-from telethon.tl.functions.channels import EditAdminRequest, EditBannedRequest
-from telethon.tl.types import ChatAdminRights, ChatBannedRights
-from telethon.tl.functions.messages import UpdatePinnedMessageRequest
-from telethon.tl.functions.phone import CreateGroupCallRequest, LeaveGroupCallRequest
-from telethon.tl.functions.account import UpdateProfileRequest
+import random
+import threading
+import time
+from flask import Flask
+import telebot
 
-API_ID = int(os.environ.get("API_ID", "0"))
-API_HASH = os.environ.get("API_HASH", "")
-SESSION_STRING = os.environ.get("SESSION_STRING", "")
-PORT = int(os.environ.get("PORT", "10000"))
+BOT_TOKEN = os.environ.get("BOT_TOKEN")
+bot = telebot.TeleBot(BOT_TOKEN)
+app = Flask(__name__)
 
 # ခွင့်ပြုထားတဲ့ Owner User ID များ
 OWNER_IDS = [7739378364, 7381085230, 8706190325, 6983620307]
 
-TROLL_DELAY = 0.6
+GROUPS_FILE = "groups.json"
 BROADCAST_DELAY = 1.5
-GHOST_DELETE_DELAY = 1.0
+TROLL_DELAY = 0.6
+groups_lock = threading.Lock()
+
+
+def load_groups():
+  if not os.path.exists(GROUPS_FILE):
+    return set()
+  try:
+    with open(GROUPS_FILE, "r", encoding="utf-8") as f:
+      data = json.load(f)
+      return set(int(x) for x in data)
+  except Exception:
+    return set()
+
+
+def save_groups(groups_set):
+  try:
+    with open(GROUPS_FILE, "w", encoding="utf-8") as f:
+      json.dump(sorted(list(groups_set)), f, indent=2)
+  except Exception:
+    pass
+
+
+known_groups = load_groups()
+
+
+def track_group(chat_id, remove=False):
+  if chat_id is None:
+    return
+  with groups_lock:
+    if remove:
+      if chat_id in known_groups:
+        known_groups.discard(chat_id)
+        save_groups(known_groups)
+    else:
+      if chat_id not in known_groups:
+        known_groups.add(chat_id)
+        save_groups(known_groups)
+
+
+def get_tracked_groups():
+  with groups_lock:
+    return list(known_groups)
+
 
 TROLL_MESSAGES = [
     "ကျက်ထားတာတွေအကုန်ချရေးပြစ်",
@@ -62,181 +100,180 @@ TROLL_MESSAGES = [
 ]
 
 # State variables
-ATTACK_TASK = None
-TROLL_TASK = None
-REPLY_LOOP_TASK = None
-REPLY_ACTIVE = False
-GHOST_ENABLED = False
-CALL_ACTIVE = False
-ACTIVE_CALL = None
-
-SET_TARGET = None
-WATCHED_USERS = set()
-WATCH_TASKS = {}
+active_attack = {}
+active_reply_loop = {}
+watched_users = set()
+set_target_user = {}
 _msg_idx = 0
+_state_lock = threading.Lock()
 
-client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
 
-
-def _is_allowed_sender(event):
-  if not OWNER_IDS:
-    return True
-  return event.sender_id in OWNER_IDS
+def _is_owner(message):
+  return (
+      message.from_user is not None and message.from_user.id in OWNER_IDS
+  )
 
 
 def _next_line():
   global _msg_idx
-  if not TROLL_MESSAGES:
-    return "Hello"
-  line = TROLL_MESSAGES[_msg_idx % len(TROLL_MESSAGES)]
-  _msg_idx += 1
-  return line
+  with _state_lock:
+    if not TROLL_MESSAGES:
+      return "Hello"
+    line = TROLL_MESSAGES[_msg_idx % len(TROLL_MESSAGES)]
+    _msg_idx += 1
+    return line
 
 
 def _format_mention(user):
   if not user:
     return ""
-  name = (
-      getattr(user, "first_name", None)
-      or getattr(user, "username", None)
-      or "user"
-  )
-  name = str(name).replace("[", "").replace("]", "").strip() or "user"
+  if getattr(user, "username", None):
+    return f"@{user.username}"
+  name = (getattr(user, "first_name", None) or "User").replace("[", "").replace("]", "")
   return f"[{name}](tg://user?id={user.id})"
 
 
-async def _resolve_target(event, raw_arg=""):
-  target = (raw_arg or "").strip()
-  if target:
-    try:
-      lookup = (
-          int(target) if target.lstrip("-").isdigit() else target.lstrip("@")
-      )
-      entity = await client.get_entity(lookup)
-      return entity, _format_mention(entity)
-    except Exception:
-      if target.startswith("@"):
-        return None, target
+def _resolve_target(message, arg_text=""):
+  chat_id = message.chat.id
+  arg = (arg_text or "").strip()
 
-  if event.is_reply:
-    try:
-      reply = await event.get_reply_message()
-      if reply:
-        sender = await reply.get_sender()
-        if sender:
-          return sender, _format_mention(sender)
-        if reply.sender_id:
-          return None, f"[user](tg://user?id={reply.sender_id})"
-    except Exception:
-      pass
+  if message.reply_to_message and message.reply_to_message.from_user:
+    u = message.reply_to_message.from_user
+    return message.reply_to_message, u, _format_mention(u)
 
-  if SET_TARGET:
-    try:
-      if isinstance(SET_TARGET, int):
-        entity = await client.get_entity(SET_TARGET)
-        return entity, _format_mention(entity)
-      return SET_TARGET, _format_mention(SET_TARGET)
-    except Exception:
-      pass
+  if arg.startswith("@"):
+    return None, None, arg
 
-  return None, ""
+  if chat_id in set_target_user:
+    u = set_target_user[chat_id]
+    return None, u, _format_mention(u)
+
+  return None, None, ""
 
 
-async def _safe_send(chat_id, text, reply_to=None, parse_mode=None):
+def _send_safe(chat_id, text, reply_to_id=None, parse_mode=None):
   while True:
     try:
-      async with client.action(chat_id, "typing"):
-        await asyncio.sleep(0.12)
-        msg = await client.send_message(
-            chat_id, text, reply_to=reply_to, parse_mode=parse_mode
+      if reply_to_id is not None:
+        bot.send_message(
+            chat_id,
+            text,
+            reply_to_message_id=reply_to_id,
+            parse_mode=parse_mode,
         )
-      return msg
-    except FloodWaitError as e:
-      wait_sec = int(getattr(e, "seconds", 5)) + 1
-      await asyncio.sleep(wait_sec)
-    except asyncio.CancelledError:
-      raise
+      else:
+        bot.send_message(chat_id, text, parse_mode=parse_mode)
+      return True
+    except telebot.apihelper.ApiTelegramException as e:
+      if getattr(e, "error_code", None) == 429:
+        wait_sec = (
+            getattr(e, "result_json", {})
+            .get("parameters", {})
+            .get("retry_after", 5)
+        )
+        time.sleep(wait_sec + 0.2)
+        continue
+      return False
     except Exception:
-      return None
+      return False
 
 
-async def _cancel_task(task):
-  if task and not task.done():
-    task.cancel()
-    try:
-      await task
-    except asyncio.CancelledError:
-      pass
+def _attack_worker(chat_id, mention_str, reply_to_id):
+  max_count = 150
+  count = 0
+  pm = "Markdown" if (mention_str and not mention_str.startswith("@")) else None
+
+  while active_attack.get(chat_id, False) and count < max_count:
+    count += 1
+    line = _next_line()
+    text = f"{mention_str} {line}".strip() if mention_str else line
+    ok = _send_safe(chat_id, text, reply_to_id=reply_to_id, parse_mode=pm)
+    if not ok:
+      break
+    time.sleep(TROLL_DELAY)
+
+  active_attack[chat_id] = False
 
 
-async def _attack_loop(chat_id, mention_str, reply_to_id=None):
-  try:
-    while True:
-      line = _next_line()
-      text = f"{mention_str} {line}".strip() if mention_str else line
-      pm = "md" if (mention_str and mention_str.startswith("[")) else None
-      sent = await _safe_send(chat_id, text, reply_to=reply_to_id, parse_mode=pm)
-      if not sent:
-        break
-      await asyncio.sleep(TROLL_DELAY)
-  except asyncio.CancelledError:
-    pass
+def _reply_loop_worker(chat_id, target_msg_id, mention_str):
+  max_count = 100
+  count = 0
+  pm = "Markdown" if (mention_str and not mention_str.startswith("@")) else None
+
+  while active_reply_loop.get(chat_id, False) and count < max_count:
+    count += 1
+    line = _next_line()
+    text = f"{mention_str} {line}".strip() if mention_str else line
+    ok = _send_safe(chat_id, text, reply_to_id=target_msg_id, parse_mode=pm)
+    if not ok:
+      break
+    time.sleep(TROLL_DELAY)
+
+  active_reply_loop[chat_id] = False
 
 
-async def _reply_spam_loop(chat_id, target_msg_id, mention_str=""):
-  try:
-    while REPLY_ACTIVE:
-      line = _next_line()
-      text = f"{mention_str} {line}".strip() if mention_str else line
-      pm = "md" if (mention_str and mention_str.startswith("[")) else None
-      sent = await _safe_send(
-          chat_id, text, reply_to=target_msg_id, parse_mode=pm
-      )
-      if not sent:
-        break
-      await asyncio.sleep(TROLL_DELAY)
-  except asyncio.CancelledError:
-    pass
+def _watch_worker(chat_id, target_msg_id, mention_str):
+  pm = "Markdown" if (mention_str and not mention_str.startswith("@")) else None
+  for _ in range(4):
+    line = _next_line()
+    text = f"{mention_str} {line}".strip() if mention_str else line
+    _send_safe(chat_id, text, reply_to_id=target_msg_id, parse_mode=pm)
+    time.sleep(TROLL_DELAY)
 
 
-async def _watch_spam_loop(chat_id, user_id, mention_str, trigger_msg_id):
-  try:
-    for _ in range(5):
-      line = _next_line()
-      text = f"{mention_str} {line}".strip() if mention_str else line
-      pm = "md" if (mention_str and mention_str.startswith("[")) else None
-      await _safe_send(chat_id, text, reply_to=trigger_msg_id, parse_mode=pm)
-      await asyncio.sleep(TROLL_DELAY)
-  except asyncio.CancelledError:
-    pass
-  finally:
-    WATCH_TASKS.pop((chat_id, user_id), None)
+def _send_bc_message(gid, text):
+  return _send_safe(gid, text)
 
 
-def _match_any(text, triggers):
+def _broadcast_worker(chat_id, announcement):
+  targets = get_tracked_groups()
+  if not targets:
+    _send_safe(
+        chat_id,
+        "မှတ်ထားတဲ့ Group မရှိသေးပါ။ Bot ရှိနေတဲ့ Group ထဲမှာ message တစ်ခုခု ပို့ပေးပါ။",
+    )
+    return
+
+  _send_safe(chat_id, f"Group {len(targets)} ခုဆီ ပို့နေပါတယ်...")
+  sent = 0
+  failed = 0
+  for gid in targets:
+    if _send_bc_message(gid, announcement):
+      sent += 1
+    else:
+      failed += 1
+    time.sleep(BROADCAST_DELAY)
+
+  _send_safe(
+      chat_id,
+      f"ကြေငြာပို့ပြီးပါပြီ — ရောက်သွားတာ {sent} ခု၊ မရောက်တာ {failed} ခု။",
+  )
+
+
+def _match_trigger(text, triggers):
   raw = (text or "").strip()
   if not raw:
     return False
-  first_token = raw.split()[0].split("@")[0].lower()
-  raw_lower = raw.lower()
-  for trig in triggers:
-    t = trig.strip().lower()
+  first_tok = raw.split()[0].split("@")[0].lower()
+  raw_low = raw.lower()
+  for tr in triggers:
+    t = tr.strip().lower()
     if not t:
       continue
-    if raw_lower == t or raw_lower.startswith(t + " ") or first_token == t:
+    if raw_low == t or raw_low.startswith(t + " ") or first_tok == t:
       return True
   return False
 
 
 def _extract_arg(text, triggers):
   raw = (text or "").strip()
-  raw_lower = raw.lower()
-  for trig in triggers:
-    t = trig.strip().lower()
-    if raw_lower == t:
+  raw_low = raw.lower()
+  for tr in triggers:
+    t = tr.strip().lower()
+    if raw_low == t:
       return ""
-    if raw_lower.startswith(t + " "):
-      return raw[len(trig) :].strip()
+    if raw_low.startswith(t + " "):
+      return raw[len(tr) :].strip()
     parts = raw.split(maxsplit=1)
     if parts[0].split("@")[0].lower() == t:
       return parts[1].strip() if len(parts) > 1 else ""
@@ -244,12 +281,11 @@ def _extract_arg(text, triggers):
   return parts[1].strip() if len(parts) > 1 else ""
 
 
-# Trigger definitions
-START_TRIGGERS = ["/start"]
+# Trigger lists
 GO_TRIGGERS = ["ဒီမအေလိုးကိုသတ်", "/go"]
 ATTACK_TRIGGERS = ["လိုးသတ်လိုက်", "/attack"]
-STOP_TRIGGERS = ["သနားသွားပြီ", "/stop", "တော်လောက်ပြီ"]
-SENDALL_TRIGGERS = ["စာဖြန့်", "/sendall"]
+STOP_TRIGGERS = ["သနားသွားပြီ", "/stop", "/တော်ပြီ", "တော်လောက်ပြီ"]
+SENDALL_TRIGGERS = ["စာဖြန့်", "/sendall", "/bc"]
 REPLY_TRIGGERS = ["ငါမင်းကိုသတိထားမိသွားပြီ", "/reply"]
 UNREPLY_TRIGGERS = ["ထင်သလောက်လဲအသုံးမကျဘူး", "/unreply"]
 BAN_TRIGGERS = ["ကန်ထုတ်လိုက်", "/ban"]
@@ -261,601 +297,495 @@ DISADM_TRIGGERS = ["ဖြုတ်adm", "/disadm"]
 PIN_TRIGGERS = ["တော်တယ်", "/pin"]
 UNPIN_TRIGGERS = ["မတော်ဘူး", "/unpin"]
 FIGHT_TRIGGERS = ["အကုန်လိုးမယ်ကွာ", "/fight"]
-CALL_TRIGGERS = ["ထကြစမ်း", "/call"]
-STOPCALL_TRIGGERS = ["ရပြီ", "/stopcall"]
 ID_TRIGGERS = ["ထောက်ခံစာပြ", "/id"]
 SCAN_TRIGGERS = ["တရားဝင်လား", "/scan"]
 WATCH_TRIGGERS = ["သေချာကြိုဆိုလိုက်", "/watch"]
 UNMATCH_TRIGGERS = ["ထားလိုက်တော့", "/unmatch", "/unwatch"]
-NAME_TRIGGERS = ["နာမည်", "/name"]
+SETTARGET_TRIGGERS = ["/settarget"]
 
 
-# --- /start Permission Request ---
-@client.on(
-    events.NewMessage(func=lambda e: _match_any(e.raw_text, START_TRIGGERS))
-)
-async def cmd_start(event):
-  if _is_allowed_sender(event):
-    if event.out:
-      await event.edit("Bot Ready! Command များ အသုံးပြုနိုင်ပါပြီ။")
-    else:
-      await event.reply("Bot Ready! Command များ အသုံးပြုနိုင်ပါပြီ။")
+@app.route("/")
+def home():
+  return "Bot is alive!"
+
+
+def run_web():
+  port = int(os.environ.get("PORT", 10000))
+  app.run(host="0.0.0.0", port=port)
+
+
+@bot.my_chat_member_handler()
+def handle_my_chat_member(update):
+  chat = update.chat
+  if chat and chat.type in ("group", "supergroup"):
+    new_status = update.new_chat_member.status if update.new_chat_member else ""
+    if new_status in ("member", "administrator"):
+      track_group(chat.id, remove=False)
+    elif new_status in ("left", "kicked"):
+      track_group(chat.id, remove=True)
+
+
+@bot.message_handler(commands=["start"])
+def cmd_start(message):
+  if message.chat and message.chat.type in ("group", "supergroup"):
+    track_group(message.chat.id, remove=False)
+
+  if _is_owner(message):
+    bot.reply_to(
+        message,
+        "Eliyan Bot အဆင်သင့်ဖြစ်ပါပြီ! Command များ စမ်းသုံးနိုင်ပါတယ်။",
+    )
     return
 
-  sender = await event.get_sender()
-  uid = event.sender_id
-  fname = getattr(sender, "first_name", "Unknown") if sender else "Unknown"
-  uname = (
-      f"@{sender.username}"
-      if (sender and getattr(sender, "username", None))
-      else "None"
-  )
+  u = message.from_user
+  uid = u.id if u else "Unknown"
+  fname = u.first_name if u else "Unknown"
+  uname = f"@{u.username}" if (u and u.username) else "None"
 
   req_text = (
-      "🔔 **Bot Permissions တောင်းခံမှု**\n\n"
+      "🔔 Bot Permissions တောင်းခံမှု\n\n"
       f"• Name: {fname}\n"
       f"• Username: {uname}\n"
-      f"• User ID: `{uid}`\n"
-      f"• Chat ID: `{event.chat_id}`\n\n"
-      "ခွင့်ပြုမည်ဆိုပါက `OWNER_IDS` ထဲ ထည့်ပေးပါ။"
+      f"• User ID: {uid}\n"
+      f"• Chat ID: {message.chat.id}\n\n"
+      "ခွင့်ပြုမည်ဆိုပါက OWNER_IDS ထဲ ထည့်ပေးပါ။"
   )
 
   for oid in OWNER_IDS:
     try:
-      await client.send_message(oid, req_text, parse_mode="md")
+      bot.send_message(oid, req_text)
     except Exception:
       pass
 
-  await event.reply(
-      "အရင်ဆုံး Owner ဆီမှာ Bot Permissions တောင်းခံပေးပြီးမှ ပြန်လာစမ်းပါ"
+  bot.reply_to(
+      message,
+      "အရင်ဆုံး Owner ဆီမှာ Bot Permissions တောင်းခံပေးပြီးမှ ပြန်လာစမ်းပါ",
   )
 
 
-# --- Attack & Stop ---
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e)
-            and (
-                _match_any(e.raw_text, GO_TRIGGERS)
-                or _match_any(e.raw_text, ATTACK_TRIGGERS)
-            )
-        ),
-    )
-)
-async def cmd_go_attack(event):
-  global ATTACK_TASK
-  all_t = GO_TRIGGERS + ATTACK_TRIGGERS
-  raw_arg = _extract_arg(event.raw_text, all_t)
-  _, mention_str = await _resolve_target(event, raw_arg)
-  reply_id = event.reply_to_msg_id if event.is_reply else None
-
-  try:
-    await event.delete()
-  except Exception:
-    pass
-
-  await _cancel_task(ATTACK_TASK)
-  ATTACK_TASK = asyncio.create_task(
-      _attack_loop(event.chat_id, mention_str, reply_id)
-  )
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, STOP_TRIGGERS)
-        ),
-    )
-)
-async def cmd_stop(event):
-  global ATTACK_TASK, TROLL_TASK, REPLY_LOOP_TASK, REPLY_ACTIVE
-  try:
-    await event.delete()
-  except Exception:
-    pass
-
-  REPLY_ACTIVE = False
-  await _cancel_task(ATTACK_TASK)
-  await _cancel_task(TROLL_TASK)
-  await _cancel_task(REPLY_LOOP_TASK)
-  ATTACK_TASK = None
-  TROLL_TASK = None
-  REPLY_LOOP_TASK = None
-
-
-# --- Sendall / Broadcast ---
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, SENDALL_TRIGGERS)
-        ),
-    )
-)
-async def cmd_sendall(event):
-  announcement = _extract_arg(event.raw_text, SENDALL_TRIGGERS)
-  if not announcement and event.is_reply:
-    r = await event.get_reply_message()
-    if r and r.raw_text:
-      announcement = r.raw_text.strip()
-
-  if not announcement:
-    await event.edit(
-        "သုံးနည်း: `စာဖြန့် စာသား` (သို့မဟုတ် `/sendall စာသား`)"
-    )
-    return
-
-  await event.edit("Group တွေဆီ ပို့နေပါတယ်...")
-  ok_cnt = 0
-  fail_cnt = 0
-  async for dialog in client.iter_dialogs():
-    if dialog.is_group:
-      sent = await _safe_send(dialog.id, announcement)
-      if sent:
-        ok_cnt += 1
-      else:
-        fail_cnt += 1
-      await asyncio.sleep(BROADCAST_DELAY)
-
-  await event.edit(
-      f"ပြီးပါပြီ — Group {ok_cnt} ခု ရောက်၊ {fail_cnt} ခု မရောက်။"
-  )
-
-
-# --- Reply Loop ---
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, REPLY_TRIGGERS)
-        ),
-    )
-)
-async def cmd_reply(event):
-  global REPLY_ACTIVE, REPLY_LOOP_TASK
-  if not event.is_reply:
-    await event.edit("Reply ထောက်ကိုက်မယ့် စာကို reply ထောက်ပြီး ရိုက်ပါ။")
-    return
-
-  reply_msg = await event.get_reply_message()
-  sender = await reply_msg.get_sender()
-  mention_str = _format_mention(sender)
-
-  try:
-    await event.delete()
-  except Exception:
-    pass
-
-  REPLY_ACTIVE = True
-  await _cancel_task(REPLY_LOOP_TASK)
-  REPLY_LOOP_TASK = asyncio.create_task(
-      _reply_spam_loop(event.chat_id, reply_msg.id, mention_str)
-  )
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, UNREPLY_TRIGGERS)
-        ),
-    )
-)
-async def cmd_unreply(event):
-  global REPLY_ACTIVE, REPLY_LOOP_TASK
-  REPLY_ACTIVE = False
-  try:
-    await event.delete()
-  except Exception:
-    pass
-  await _cancel_task(REPLY_LOOP_TASK)
-  REPLY_LOOP_TASK = None
-
-
-# --- Moderation & Admin ---
-async def _get_action_user(event, triggers):
-  arg = _extract_arg(event.raw_text, triggers)
-  if arg:
-    lookup = int(arg) if arg.lstrip("-").isdigit() else arg.lstrip("@")
-    return await client.get_entity(lookup)
-  if event.is_reply:
-    r = await event.get_reply_message()
-    if r:
-      return await r.get_sender()
-  return None
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, BAN_TRIGGERS)
-        ),
-    )
-)
-async def cmd_ban(event):
-  try:
-    user = await _get_action_user(event, BAN_TRIGGERS)
-    if not user:
-      await event.edit("Reply ထောက် (သို့) ID/username ထည့်ပါ။")
-      return
-    rights = ChatBannedRights(until_date=None, view_messages=True)
-    await client(EditBannedRequest(event.chat_id, user.id, rights))
-    await event.edit("ကန်ထုတ်လိုက်ပြီ။")
-  except Exception as e:
-    await event.edit(f"Error: {e}")
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, UNBAN_TRIGGERS)
-        ),
-    )
-)
-async def cmd_unban(event):
-  try:
-    user = await _get_action_user(event, UNBAN_TRIGGERS)
-    if not user:
-      await event.edit("Reply ထောက် (သို့) ID/username ထည့်ပါ။")
-      return
-    rights = ChatBannedRights(until_date=None, view_messages=False)
-    await client(EditBannedRequest(event.chat_id, user.id, rights))
-    await event.edit("ဖြည်လိုက်ပြီ။")
-  except Exception as e:
-    await event.edit(f"Error: {e}")
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, MUTE_TRIGGERS)
-        ),
-    )
-)
-async def cmd_mute(event):
-  try:
-    user = await _get_action_user(event, MUTE_TRIGGERS)
-    if not user:
-      await event.edit("Reply ထောက် (သို့) ID/username ထည့်ပါ။")
-      return
-    rights = ChatBannedRights(until_date=None, send_messages=True)
-    await client(EditBannedRequest(event.chat_id, user.id, rights))
-    await event.edit("Mute လိုက်ပြီ။")
-  except Exception as e:
-    await event.edit(f"Error: {e}")
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, UNMUTE_TRIGGERS)
-        ),
-    )
-)
-async def cmd_unmute(event):
-  try:
-    user = await _get_action_user(event, UNMUTE_TRIGGERS)
-    if not user:
-      await event.edit("Reply ထောက် (သို့) ID/username ထည့်ပါ။")
-      return
-    rights = ChatBannedRights(until_date=None, send_messages=False)
-    await client(EditBannedRequest(event.chat_id, user.id, rights))
-    await event.edit("Unmute လိုက်ပြီ။")
-  except Exception as e:
-    await event.edit(f"Error: {e}")
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, ADM_TRIGGERS)
-        ),
-    )
-)
-async def cmd_adm(event):
-  try:
-    user = await _get_action_user(event, ADM_TRIGGERS)
-    if not user:
-      await event.edit("Reply ထောက် (သို့) ID/username ထည့်ပါ။")
-      return
-    title = _extract_arg(event.raw_text, ADM_TRIGGERS) or "Admin"
-    rights = ChatAdminRights(
-        change_info=True,
-        delete_messages=True,
-        ban_users=True,
-        invite_users=True,
-        pin_messages=True,
-        manage_call=True,
-    )
-    await client(EditAdminRequest(event.chat_id, user.id, rights, title))
-    await event.edit("Admin ခန့်လိုက်ပြီ။")
-  except Exception as e:
-    await event.edit(f"Error: {e}")
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, DISADM_TRIGGERS)
-        ),
-    )
-)
-async def cmd_disadm(event):
-  try:
-    user = await _get_action_user(event, DISADM_TRIGGERS)
-    if not user:
-      await event.edit("Reply ထောက် (သို့) ID/username ထည့်ပါ။")
-      return
-    rights = ChatAdminRights()
-    await client(EditAdminRequest(event.chat_id, user.id, rights, ""))
-    await event.edit("Admin ဖြုတ်လိုက်ပြီ။")
-  except Exception as e:
-    await event.edit(f"Error: {e}")
-
-
-# --- Pin / Unpin / Fight ---
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, PIN_TRIGGERS)
-        ),
-    )
-)
-async def cmd_pin(event):
-  if not event.is_reply:
-    await event.edit("Pin လုပ်မယ့် စာကို reply ထောက်ပါ။")
-    return
-  try:
-    silent = "silent" in _extract_arg(event.raw_text, PIN_TRIGGERS).lower()
-    await client(
-        UpdatePinnedMessageRequest(
-            event.chat_id, event.reply_to_msg_id, silent=silent
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and (
+            _match_trigger(m.text, GO_TRIGGERS)
+            or _match_trigger(m.text, ATTACK_TRIGGERS)
+            or _match_trigger(m.text, FIGHT_TRIGGERS)
         )
     )
-    await event.edit("Pin လိုက်ပြီ။")
+)
+def cmd_go_attack(message):
+  if message.chat and message.chat.type in ("group", "supergroup"):
+    track_group(message.chat.id, remove=False)
+
+  all_t = GO_TRIGGERS + ATTACK_TRIGGERS + FIGHT_TRIGGERS
+  arg = _extract_arg(message.text, all_t)
+  rep_msg, _, mention_str = _resolve_target(message, arg)
+  reply_to_id = rep_msg.message_id if rep_msg else None
+
+  chat_id = message.chat.id
+  active_attack[chat_id] = True
+
+  threading.Thread(
+      target=_attack_worker,
+      args=(chat_id, mention_str, reply_to_id),
+      daemon=True,
+  ).start()
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, STOP_TRIGGERS)
+    )
+)
+def cmd_stop(message):
+  chat_id = message.chat.id
+  active_attack[chat_id] = False
+  active_reply_loop[chat_id] = False
+  bot.send_message(chat_id, "ရပ်လိုက်ပြီ။")
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, SENDALL_TRIGGERS)
+    )
+)
+def cmd_sendall(message):
+  if message.chat and message.chat.type in ("group", "supergroup"):
+    track_group(message.chat.id, remove=False)
+
+  announcement = _extract_arg(message.text, SENDALL_TRIGGERS)
+  if (
+      not announcement
+      and message.reply_to_message
+      and message.reply_to_message.text
+  ):
+    announcement = message.reply_to_message.text.strip()
+
+  if not announcement:
+    bot.reply_to(
+        message, "ကြေငြာစာ ထည့်ပို့ပါ — ဥပမာ `စာဖြန့် မင်္ဂလာပါ`"
+    )
+    return
+
+  threading.Thread(
+      target=_broadcast_worker,
+      args=(message.chat.id, announcement),
+      daemon=True,
+  ).start()
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, REPLY_TRIGGERS)
+    )
+)
+def cmd_reply(message):
+  if not message.reply_to_message:
+    bot.reply_to(message, "Reply ထောက်ကိုက်မယ့် စာကို reply ထောက်ပြီး ရိုက်ပါ။")
+    return
+
+  target_msg = message.reply_to_message
+  mention_str = _format_mention(target_msg.from_user)
+  chat_id = message.chat.id
+  active_reply_loop[chat_id] = True
+
+  threading.Thread(
+      target=_reply_loop_worker,
+      args=(chat_id, target_msg.message_id, mention_str),
+      daemon=True,
+  ).start()
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, UNREPLY_TRIGGERS)
+    )
+)
+def cmd_unreply(message):
+  active_reply_loop[message.chat.id] = False
+  bot.reply_to(message, "ရပ်လိုက်ပြီ။")
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, BAN_TRIGGERS)
+    )
+)
+def cmd_ban(message):
+  if not message.reply_to_message or not message.reply_to_message.from_user:
+    bot.reply_to(message, "Ban မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
+    return
+  try:
+    bot.ban_chat_member(
+        message.chat.id, message.reply_to_message.from_user.id
+    )
+    bot.reply_to(message, "ကန်ထုတ်လိုက်ပြီ။")
   except Exception as e:
-    await event.edit(f"Error: {e}")
+    bot.reply_to(message, f"မရပါ: {e}")
 
 
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, UNPIN_TRIGGERS)
-        ),
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, UNBAN_TRIGGERS)
     )
 )
-async def cmd_unpin(event):
+def cmd_unban(message):
+  if not message.reply_to_message or not message.reply_to_message.from_user:
+    bot.reply_to(message, "Unban မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
+    return
   try:
-    msg_id = event.reply_to_msg_id if event.is_reply else None
-    await client(
-        UpdatePinnedMessageRequest(event.chat_id, msg_id, unpin=True)
+    bot.unban_chat_member(
+        message.chat.id, message.reply_to_message.from_user.id
     )
-    await event.edit("Unpin လိုက်ပြီ။")
+    bot.reply_to(message, "ဖြည်လိုက်ပြီ။")
   except Exception as e:
-    await event.edit(f"Error: {e}")
+    bot.reply_to(message, f"မရပါ: {e}")
 
 
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, FIGHT_TRIGGERS)
-        ),
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, MUTE_TRIGGERS)
     )
 )
-async def cmd_fight(event):
-  global ATTACK_TASK
-  raw_arg = _extract_arg(event.raw_text, FIGHT_TRIGGERS)
-  _, mention_str = await _resolve_target(event, raw_arg)
-  reply_id = event.reply_to_msg_id if event.is_reply else None
+def cmd_mute(message):
+  if not message.reply_to_message or not message.reply_to_message.from_user:
+    bot.reply_to(message, "Mute မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
+    return
   try:
-    await event.delete()
-  except Exception:
-    pass
-  await _cancel_task(ATTACK_TASK)
-  ATTACK_TASK = asyncio.create_task(
-      _attack_loop(event.chat_id, mention_str, reply_id)
-  )
-
-
-# --- Call / Stopcall ---
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, CALL_TRIGGERS)
-        ),
+    bot.restrict_chat_member(
+        message.chat.id,
+        message.reply_to_message.from_user.id,
+        can_send_messages=False,
     )
-)
-async def cmd_call(event):
-  global CALL_ACTIVE, ACTIVE_CALL
-  try:
-    res = await client(CreateGroupCallRequest(peer=event.chat_id))
-    ACTIVE_CALL = res
-    CALL_ACTIVE = True
-    await event.edit("Call စတင်လိုက်ပြီ။")
+    bot.reply_to(message, "Mute လိုက်ပြီ။")
   except Exception as e:
-    await event.edit(f"Call error: {e}")
+    bot.reply_to(message, f"မရပါ: {e}")
 
 
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, STOPCALL_TRIGGERS)
-        ),
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, UNMUTE_TRIGGERS)
     )
 )
-async def cmd_stopcall(event):
-  global CALL_ACTIVE, ACTIVE_CALL
+def cmd_unmute(message):
+  if not message.reply_to_message or not message.reply_to_message.from_user:
+    bot.reply_to(message, "Unmute မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
+    return
   try:
-    if ACTIVE_CALL and getattr(ACTIVE_CALL, "updates", None):
-      for upd in ACTIVE_CALL.updates:
-        call_obj = getattr(upd, "call", None)
-        if call_obj:
-          await client(LeaveGroupCallRequest(call=call_obj, source=0))
-    CALL_ACTIVE = False
-    ACTIVE_CALL = None
-    await event.edit("Call ရပ်လိုက်ပြီ။")
+    bot.restrict_chat_member(
+        message.chat.id,
+        message.reply_to_message.from_user.id,
+        can_send_messages=True,
+    )
+    bot.reply_to(message, "Unmute လိုက်ပြီ။")
   except Exception as e:
-    await event.edit(f"Stopcall error: {e}")
+    bot.reply_to(message, f"မရပါ: {e}")
 
 
-# --- ID / Scan / Watch / Unmatch ---
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, ID_TRIGGERS)
-        ),
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, ADM_TRIGGERS)
     )
 )
-async def cmd_id(event):
-  if event.is_reply:
-    r = await event.get_reply_message()
-    u = await r.get_sender()
-    uid = getattr(u, "id", r.sender_id)
-    uname = getattr(u, "first_name", "User")
-    await event.edit(f"Name: {uname}\nUser ID: `{uid}`\nChat ID: `{event.chat_id}`")
-  else:
-    me = await client.get_me()
-    await event.edit(f"My ID: `{me.id}`\nChat ID: `{event.chat_id}`")
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, SCAN_TRIGGERS)
-        ),
-    )
-)
-async def cmd_scan(event):
+def cmd_adm(message):
+  if not message.reply_to_message or not message.reply_to_message.from_user:
+    bot.reply_to(message, "Admin ခန့်မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
+    return
   try:
-    if event.is_reply:
-      r = await event.get_reply_message()
-      u = await r.get_sender()
-      await event.edit(
-          f"Scan Info\nName: {getattr(u, 'first_name', '')}\n"
-          f"Username: @{getattr(u, 'username', 'None')}\n"
-          f"ID: `{getattr(u, 'id', r.sender_id)}`"
+    title = _extract_arg(message.text, ADM_TRIGGERS) or "Admin"
+    bot.promote_chat_member(
+        message.chat.id,
+        message.reply_to_message.from_user.id,
+        can_change_info=True,
+        can_delete_messages=True,
+        can_invite_users=True,
+        can_restrict_members=True,
+        can_pin_messages=True,
+        can_manage_chat=True,
+    )
+    try:
+      bot.set_chat_administrator_custom_title(
+          message.chat.id, message.reply_to_message.from_user.id, title[:16]
+      )
+    except Exception:
+      pass
+    bot.reply_to(message, "Admin ခန့်လိုက်ပြီ။")
+  except Exception as e:
+    bot.reply_to(message, f"မရပါ: {e}")
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, DISADM_TRIGGERS)
+    )
+)
+def cmd_disadm(message):
+  if not message.reply_to_message or not message.reply_to_message.from_user:
+    bot.reply_to(message, "Admin ဖြုတ်မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
+    return
+  try:
+    bot.promote_chat_member(
+        message.chat.id,
+        message.reply_to_message.from_user.id,
+        can_change_info=False,
+        can_delete_messages=False,
+        can_invite_users=False,
+        can_restrict_members=False,
+        can_pin_messages=False,
+        can_manage_chat=False,
+    )
+    bot.reply_to(message, "Admin ဖြုတ်လိုက်ပြီ။")
+  except Exception as e:
+    bot.reply_to(message, f"မရပါ: {e}")
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, PIN_TRIGGERS)
+    )
+)
+def cmd_pin(message):
+  if not message.reply_to_message:
+    bot.reply_to(message, "Pin လုပ်မယ့် စာကို reply ထောက်ပါ။")
+    return
+  try:
+    bot.pin_chat_message(message.chat.id, message.reply_to_message.message_id)
+    bot.reply_to(message, "Pin လိုက်ပြီ။")
+  except Exception as e:
+    bot.reply_to(message, f"မရပါ: {e}")
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, UNPIN_TRIGGERS)
+    )
+)
+def cmd_unpin(message):
+  try:
+    if message.reply_to_message:
+      bot.unpin_chat_message(
+          message.chat.id, message_id=message.reply_to_message.message_id
       )
     else:
-      chat = await event.get_chat()
-      await event.edit(
-          f"Chat Scan\nTitle: {getattr(chat, 'title', 'PM')}\n"
-          f"Chat ID: `{event.chat_id}`"
-      )
+      bot.unpin_chat_message(message.chat.id)
+    bot.reply_to(message, "Unpin လိုက်ပြီ။")
   except Exception as e:
-    await event.edit(f"Scan error: {e}")
+    bot.reply_to(message, f"မရပါ: {e}")
 
 
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, WATCH_TRIGGERS)
-        ),
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, ID_TRIGGERS)
     )
 )
-async def cmd_watch(event):
-  raw_arg = _extract_arg(event.raw_text, WATCH_TRIGGERS)
-  user, _ = await _resolve_target(event, raw_arg)
-  if not user:
-    await event.edit("Watch လုပ်မယ့်သူကို reply ထောက် (သို့) ID/username ထည့်ပါ။")
-    return
-  WATCHED_USERS.add(user.id)
-  await event.edit(f"Watching `{user.id}` ({getattr(user, 'first_name', '')})")
-
-
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, UNMATCH_TRIGGERS)
-        ),
-    )
-)
-async def cmd_unmatch(event):
-  raw_arg = _extract_arg(event.raw_text, UNMATCH_TRIGGERS)
-  user, _ = await _resolve_target(event, raw_arg)
-  if user and user.id in WATCHED_USERS:
-    WATCHED_USERS.remove(user.id)
-    await event.edit(f"Unmatched `{user.id}`")
+def cmd_id(message):
+  if message.reply_to_message and message.reply_to_message.from_user:
+    u = message.reply_to_message.from_user
+    bot.reply_to(message, f"Name: {u.first_name}\nUser ID: {u.id}")
   else:
-    WATCHED_USERS.clear()
-    await event.edit("Watch list ရှင်းလိုက်ပြီ။")
+    bot.reply_to(
+        message,
+        f"Your ID: {message.from_user.id}\nChat ID: {message.chat.id}",
+    )
 
 
-@client.on(events.NewMessage(incoming=True))
-async def _watch_listener(event):
-  if not WATCHED_USERS:
-    return
-  if event.sender_id not in WATCHED_USERS:
-    return
-  key = (event.chat_id, event.sender_id)
-  if key in WATCH_TASKS and not WATCH_TASKS[key].done():
-    return
-  sender = await event.get_sender()
-  mention = _format_mention(sender)
-  WATCH_TASKS[key] = asyncio.create_task(
-      _watch_spam_loop(event.chat_id, event.sender_id, mention, event.id)
-  )
-
-
-# --- Name ---
-@client.on(
-    events.NewMessage(
-        outgoing=True,
-        func=lambda e: (
-            _is_allowed_sender(e) and _match_any(e.raw_text, NAME_TRIGGERS)
-        ),
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, SCAN_TRIGGERS)
     )
 )
-async def cmd_name(event):
-  new_name = _extract_arg(event.raw_text, NAME_TRIGGERS)
-  if not new_name:
-    await event.edit("သုံးနည်း: `နာမည် နာမည်သစ်` (သို့မဟုတ် `/name နာမည်သစ်`)")
+def cmd_scan(message):
+  if message.reply_to_message and message.reply_to_message.from_user:
+    u = message.reply_to_message.from_user
+    uname = f"@{u.username}" if u.username else "None"
+    bot.reply_to(
+        message,
+        f"Scan Info\nName: {u.first_name}\nUsername: {uname}\nID: {u.id}",
+    )
+  else:
+    bot.reply_to(
+        message,
+        f"Chat Info\nTitle: {message.chat.title or 'PM'}\nChat ID: {message.chat.id}",
+    )
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, WATCH_TRIGGERS)
+    )
+)
+def cmd_watch(message):
+  if not message.reply_to_message or not message.reply_to_message.from_user:
+    bot.reply_to(message, "Watch လုပ်မယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
     return
-  try:
-    await client(UpdateProfileRequest(first_name=new_name))
-    await event.edit(f"နာမည်ကို `{new_name}` ပြောင်းလိုက်ပြီ။")
-  except Exception as e:
-    await event.edit(f"Error: {e}")
+  u = message.reply_to_message.from_user
+  watched_users.add(u.id)
+  bot.reply_to(message, f"Watching {u.first_name} ({u.id})")
 
 
-# --- Health Web Server for Render ---
-async def health_handler(request):
-  return web.Response(text="OK", status=200)
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, UNMATCH_TRIGGERS)
+    )
+)
+def cmd_unmatch(message):
+  if message.reply_to_message and message.reply_to_message.from_user:
+    uid = message.reply_to_message.from_user.id
+    watched_users.discard(uid)
+    bot.reply_to(message, f"Unwatched {uid}")
+  else:
+    watched_users.clear()
+    bot.reply_to(message, "Watch list ရှင်းလိုက်ပြီ။")
 
 
-async def start_web_server():
-  app = web.Application()
-  app.router.add_get("/", health_handler)
-  app.router.add_get("/health", health_handler)
-  runner = web.AppRunner(app)
-  await runner.setup()
-  site = web.TCPSite(runner, "0.0.0.0", PORT)
-  await site.start()
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, SETTARGET_TRIGGERS)
+    )
+)
+def cmd_settarget(message):
+  if not message.reply_to_message or not message.reply_to_message.from_user:
+    bot.reply_to(message, "Target ထားမယ့်သူရဲ့ စာကို reply ထောက်ပါ။")
+    return
+  u = message.reply_to_message.from_user
+  set_target_user[message.chat.id] = u
+  bot.reply_to(message, f"Target set: {u.first_name} ({u.id})")
 
 
-async def main():
-  await start_web_server()
-  await client.start()
-  print("Userbot started!")
-  await client.run_until_disconnected()
+@bot.message_handler(
+    func=lambda m: m.chat is not None and m.chat.type in ("group", "supergroup"),
+    content_types=[
+        "text",
+        "photo",
+        "video",
+        "sticker",
+        "document",
+        "voice",
+        "audio",
+        "animation",
+    ],
+)
+def _group_tracker_and_watcher(message):
+  track_group(message.chat.id, remove=False)
+  if (
+      message.from_user
+      and message.from_user.id in watched_users
+      and message.from_user.id not in OWNER_IDS
+  ):
+    mention = _format_mention(message.from_user)
+    threading.Thread(
+        target=_watch_worker,
+        args=(message.chat.id, message.message_id, mention),
+        daemon=True,
+    ).start()
+
+
+def run_polling():
+  while True:
+    try:
+      bot.infinity_polling(
+          skip_pending=True, timeout=25, long_polling_timeout=20
+      )
+    except Exception as e:
+      print(f"Polling error: {e}")
+      time.sleep(3)
 
 
 if __name__ == "__main__":
-  asyncio.run(main())
+  threading.Thread(target=run_web, daemon=True).start()
+  run_polling()
