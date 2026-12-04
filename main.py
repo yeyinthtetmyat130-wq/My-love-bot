@@ -180,7 +180,7 @@ def _broadcast_worker(chat_id, announcement):
 
 
 def spam_worker(chat_id, target_msg, target_user, target_name):
-  max_count = 75
+  max_count = 200
   count = 0
   mention = format_target(target_user, target_name)
 
@@ -230,10 +230,14 @@ def send_welcome(message):
   if message.chat and message.chat.type in ("group", "supergroup"):
     track_group(message.chat.id, remove=False)
   if not is_owner(message):
+    bot.reply_to(
+        message,
+        "Bot Owner Permissionပေးခွင့်ပြုမှသာ Bot ကို သုံးလို့ရနိုင်မှာပါ။",
+    )
     return
   bot.reply_to(
       message,
-      "Eliyan Bot အလုပ်လုပ်နေပါပြီ! /id , /နင်းလိုက်စမ်း , /တော်ပြီ , /bc , /ban , /mute တို့ စမ်းသုံးနိုင်ပါတယ်။",
+      "TeleTop1 Eliyan SpammerBot! /id , /နင်းလိုက်စမ်း , /တော်ပြီ , /bc , /ban , /mute တို့ စမ်းသုံးနိုင်တယ်။",
   )
 
 
@@ -280,7 +284,9 @@ def cmd_bc(message):
     announcement = message.reply_to_message.text.strip()
 
   if not announcement:
-    bot.reply_to(message, "ကြေငြာစာ ထည့်ပို့ပါ — ဥပမာ `/bc ကိုကို`", parse_mode="Markdown")
+    bot.reply_to(
+        message, "ကြေငြာစာ ထည့်ပို့ပါ — ဥပမာ `/bc ကိုကို`", parse_mode="Markdown"
+    )
     return
 
   threading.Thread(
@@ -402,7 +408,16 @@ def cmd_unmute(message):
 
 @bot.message_handler(
     func=lambda m: m.chat is not None and m.chat.type in ("group", "supergroup"),
-    content_types=["text", "photo", "video", "sticker", "document", "voice", "audio", "animation"],
+    content_types=[
+        "text",
+        "photo",
+        "video",
+        "sticker",
+        "document",
+        "voice",
+        "audio",
+        "animation",
+    ],
 )
 def _silent_group_tracker(message):
   track_group(message.chat.id, remove=False)
@@ -411,7 +426,9 @@ def _silent_group_tracker(message):
 def run_polling():
   while True:
     try:
-      bot.infinity_polling(skip_pending=True, timeout=25, long_polling_timeout=20)
+      bot.infinity_polling(
+          skip_pending=True, timeout=25, long_polling_timeout=20
+      )
     except Exception as e:
       print(f"Polling error: {e}")
       time.sleep(3)
