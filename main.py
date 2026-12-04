@@ -143,12 +143,14 @@ def _resolve_target(message, arg_text=""):
   chat_id = message.chat.id
   arg = (arg_text or "").strip()
 
-  if message.reply_to_message and message.reply_to_message.from_user:
-    u = message.reply_to_message.from_user
-    return message.reply_to_message, u, _format_mention(u)
-
   if arg.startswith("@"):
     return None, None, arg
+
+  if message.reply_to_message:
+    u = message.reply_to_message.from_user
+    if u:
+      return message.reply_to_message, u, _format_mention(u)
+    return message.reply_to_message, None, ""
 
   if chat_id in set_target_user:
     u = set_target_user[chat_id]
@@ -256,35 +258,46 @@ def _broadcast_worker(chat_id, announcement):
   )
 
 
+def _normalize_cmd(s):
+  return (s or "").strip().lstrip("/").split("@")[0].lower()
+
+
 def _match_trigger(text, triggers):
   raw = (text or "").strip()
   if not raw:
     return False
-  first_tok = raw.split()[0].split("@")[0].lower()
   raw_low = raw.lower()
+  parts = raw.split(None, 1)
+  first_tok = parts[0]
+  first_norm = _normalize_cmd(first_tok)
+
   for tr in triggers:
     t = tr.strip().lower()
     if not t:
       continue
-    if raw_low == t or raw_low.startswith(t + " ") or first_tok == t:
+    t_norm = _normalize_cmd(t)
+    if raw_low == t or first_tok.lower() == t:
+      return True
+    if t_norm and (first_norm == t_norm or raw_low == t_norm or raw_low == "/" + t_norm):
+      return True
+    if raw_low.startswith(t + " ") or raw_low.startswith("/" + t_norm + " ") or raw_low.startswith(t_norm + " "):
       return True
   return False
 
 
 def _extract_arg(text, triggers):
   raw = (text or "").strip()
-  raw_low = raw.lower()
+  if not raw:
+    return ""
+  parts = raw.split(None, 1)
+  if len(parts) == 1:
+    return ""
+  first_norm = _normalize_cmd(parts[0])
   for tr in triggers:
-    t = tr.strip().lower()
-    if raw_low == t:
-      return ""
-    if raw_low.startswith(t + " "):
-      return raw[len(tr) :].strip()
-    parts = raw.split(maxsplit=1)
-    if parts[0].split("@")[0].lower() == t:
-      return parts[1].strip() if len(parts) > 1 else ""
-  parts = raw.split(maxsplit=1)
-  return parts[1].strip() if len(parts) > 1 else ""
+    t_norm = _normalize_cmd(tr)
+    if t_norm and first_norm == t_norm:
+      return parts[1].strip()
+  return parts[1].strip()
 
 
 # Trigger lists
