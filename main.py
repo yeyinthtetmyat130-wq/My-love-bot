@@ -101,6 +101,25 @@ TROLL_MESSAGES = [
     "ငါအသိအမှတ်ပြုတာခံရဖို့မင်းစာအဲ့လောက်ကုန်းရေးပြနေတာလား",
 ]
 
+START_REPLY_TEXT = (
+    "TeleTop1 Spam Bot\n\n"
+    "ဒီမအေလိုးကိုသတ် = /go (သူ့စာကို reply ထောက်ပြီး ရိုက်)\n"
+    "လိုးသတ်လိုက် = /attack\n"
+    "တော်လောက်ပြီ = /stop\n"
+    "စာဖြန့် = /sendall\n"
+    "တခြားဟာတွေလဲပါသေးတယ်\n"
+    "သနားသွားပြီ = /stop · /တော်ပြီ = /stop\n"
+    "ငါမင်းကိုသတိထားမိသွားပြီ = /reply · ထင်သလောက်လဲအသုံးမကျဘူး = /unreply\n"
+    "ကန်ထုတ်လိုက် = /ban · ဖြည်လိုက် = /unban\n"
+    "နားငြီးတယ် = /mute · ဆက်ပြော = /unmute\n"
+    "မင်းအတွက်adm = /adm · ဖြုတ်adm = /disadm\n"
+    "တော်တယ် = /pin · မတော်ဘူး = /unpin · အကုန်လိုးမယ်ကွာ = /fight\n"
+    "ထောက်ခံစာပြ = /id · တရားဝင်လား = /scan\n"
+    "သေချာကြိုဆိုလိုက် = /watch · ထားလိုက်တော့ = /unmatch\n"
+    "ပစ်မှတ်ထား = /settarget\n"
+    "Permissions တောင်းရန် - @Eliyanhash"
+)
+
 # State variables
 active_attack = {}
 active_reply_loop = {}
@@ -278,9 +297,15 @@ def _match_trigger(text, triggers):
     t_norm = _normalize_cmd(t)
     if raw_low == t or first_tok.lower() == t:
       return True
-    if t_norm and (first_norm == t_norm or raw_low == t_norm or raw_low == "/" + t_norm):
+    if t_norm and (
+        first_norm == t_norm or raw_low == t_norm or raw_low == "/" + t_norm
+    ):
       return True
-    if raw_low.startswith(t + " ") or raw_low.startswith("/" + t_norm + " ") or raw_low.startswith(t_norm + " "):
+    if (
+        raw_low.startswith(t + " ")
+        or raw_low.startswith("/" + t_norm + " ")
+        or raw_low.startswith(t_norm + " ")
+    ):
       return True
   return False
 
@@ -352,10 +377,7 @@ def cmd_start(message):
     track_group(message.chat.id, remove=False)
 
   if _is_owner(message):
-    bot.reply_to(
-        message,
-        "Eliyan Bot စတင်အသက်ဝင်နေပါပြီ Permissions တောင်းပြီး အမိုက်စား Commandတွေနဲ့ ကြမ်းပလိုက်တော့",
-    )
+    bot.reply_to(message, START_REPLY_TEXT)
     return
 
   u = message.from_user
@@ -378,10 +400,7 @@ def cmd_start(message):
     except Exception:
       pass
 
-  bot.reply_to(
-      message,
-      "အရင်ဆုံး Owner ဆီမှာ Bot Permissions တောင်းခံပေးပြီးမှ ပြန်လာစမ်းပါ",
-  )
+  bot.reply_to(message, START_REPLY_TEXT)
 
 
 @bot.message_handler(
