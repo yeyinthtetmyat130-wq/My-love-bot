@@ -103,21 +103,8 @@ TROLL_MESSAGES = [
 
 START_REPLY_TEXT = (
     "TeleTop1 Spam Bot\n\n"
-    "ဒီမအေလိုးကိုသတ် = /go (သူ့စာကို reply ထောက်ပြီး ရိုက်)\n"
-    "လိုးသတ်လိုက် = /attack\n"
-    "တော်လောက်ပြီ = /stop\n"
-    "စာဖြန့် = /sendall\n"
-    "တခြားဟာတွေလဲပါသေးတယ်\n"
-    "သနားသွားပြီ = /stop · /တော်ပြီ = /stop\n"
-    "ငါမင်းကိုသတိထားမိသွားပြီ = /reply · ထင်သလောက်လဲအသုံးမကျဘူး = /unreply\n"
-    "ကန်ထုတ်လိုက် = /ban · ဖြည်လိုက် = /unban\n"
-    "နားငြီးတယ် = /mute · ဆက်ပြော = /unmute\n"
-    "မင်းအတွက်adm = /adm · ဖြုတ်adm = /disadm\n"
-    "တော်တယ် = /pin · မတော်ဘူး = /unpin · အကုန်လိုးမယ်ကွာ = /fight\n"
-    "ထောက်ခံစာပြ = /id · တရားဝင်လား = /scan\n"
-    "သေချာကြိုဆိုလိုက် = /watch · ထားလိုက်တော့ = /unmatch\n"
-    "ပစ်မှတ်ထား = /settarget\n"
-    "Permissions တောင်းရန် - @Eliyanhash"
+    "Permissions ရှိမှသာ အသုံးပြုလို့ရနိုင်မှာပါ\n\n"
+    "Permissions တောင်းရန် Owner - @Eliyanhash"
 )
 
 # State variables
