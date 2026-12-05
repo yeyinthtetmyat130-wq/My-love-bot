@@ -104,8 +104,7 @@ TROLL_MESSAGES = [
 
 START_REPLY_TEXT = (
     "TeleTop1 ဓားဘုရင် Spam Bot အသက်ဝင်နေပါပြီ"
-    " Botအသုံးပြုရန် Permissions လိုအပ်ပါတယ်"
-    "သက်ဆိုင်ရာ Adminဆီမှာ ပါမစ်သွားတောင်းပါ"
+    " Botအသုံးပြုရန် Permissions လိုအပ်ပါတယ်" "သက်ဆိုင်ရာ Adminဆီမှာ ပါမစ်သွားတောင်းပါ"
 )
 
 NO_PERMISSION_ATTACK_TEXT = (
