@@ -13,7 +13,7 @@ bot = telebot.TeleBot(BOT_TOKEN, parse_mode=None)
 app = Flask(__name__)
 
 # ခွင့်ပြုထားတဲ့ Owner User ID များ
-OWNER_IDS = [7739378364]
+OWNER_IDS = [7739378364, 7381085230, 8706190325, 6983620307]
 
 GROUPS_FILE = "groups.json"
 BROADCAST_DELAY = 1.5
@@ -102,9 +102,13 @@ TROLL_MESSAGES = [
 ]
 
 START_REPLY_TEXT = (
-    "TeleTop1 Spam Bot\n\n"
-    "Permissions ရှိမှသာ အသုံးပြုလို့ရနိုင်မှာပါ\n\n"
-    "Permissions တောင်းရန် Owner - @Eliyanhash"
+    "TeleTop1 Eliyan Spam Bot အသက်ဝင်နေပါပြီ"
+    " Botအသုံးပြုရန် Permissions လိုအပ်ပါတယ်"
+)
+
+NO_PERMISSION_ATTACK_TEXT = (
+    "သခင်Eliyanရဲ့ခွင့်ပြုချက်မပါလျှင်ယင်ကောင်တောင်ပေးမနားဘူး ရှုး ရှုး"
+    " ဝေးဝေးသွားစမ်း ငါလိုးမသား"
 )
 
 # State variables
@@ -112,6 +116,7 @@ active_attack = {}
 active_reply_loop = {}
 watched_users = set()
 set_target_user = {}
+known_users = {}
 _msg_idx = 0
 _state_lock = threading.Lock()
 
@@ -120,6 +125,12 @@ def _is_owner(message):
   return (
       message.from_user is not None and message.from_user.id in OWNER_IDS
   )
+
+
+def _record_user(chat_id, user_id):
+  if chat_id and user_id and user_id not in OWNER_IDS:
+    with _state_lock:
+      known_users.setdefault(chat_id, set()).add(user_id)
 
 
 def _next_line():
@@ -264,6 +275,65 @@ def _broadcast_worker(chat_id, announcement):
   )
 
 
+def _allban_worker(chat_id, requester_id):
+  with _state_lock:
+    targets = set(known_users.get(chat_id, set()))
+
+  try:
+    admins = bot.get_chat_administrators(chat_id)
+    for adm in admins:
+      if adm.user and adm.user.id not in OWNER_IDS:
+        targets.add(adm.user.id)
+  except Exception:
+    pass
+
+  try:
+    me = bot.get_me()
+    if me:
+      targets.discard(me.id)
+  except Exception:
+    pass
+
+  targets.discard(requester_id)
+  for oid in OWNER_IDS:
+    targets.discard(oid)
+
+  if not targets:
+    _send_safe(chat_id, "Ban စရာ မှတ်ထားတဲ့ Member ID မရှိသေးပါ။")
+    return
+
+  _send_safe(chat_id, f"Member {len(targets)} ယောက်ကို စတင် Ban နေပါပြီ...")
+  banned = 0
+  failed = 0
+
+  for uid in list(targets):
+    try:
+      bot.ban_chat_member(chat_id, uid)
+      banned += 1
+    except telebot.apihelper.ApiTelegramException as e:
+      if getattr(e, "error_code", None) == 429:
+        wait_sec = (
+            getattr(e, "result_json", {})
+            .get("parameters", {})
+            .get("retry_after", 3)
+        )
+        time.sleep(wait_sec + 0.3)
+        try:
+          bot.ban_chat_member(chat_id, uid)
+          banned += 1
+        except Exception:
+          failed += 1
+      else:
+        failed += 1
+    except Exception:
+      failed += 1
+    time.sleep(0.25)
+
+  _send_safe(
+      chat_id, f"ပြီးပါပြီ — Ban ပြီးတာ {banned} ယောက်၊ မရတာ {failed} ခု။"
+  )
+
+
 def _normalize_cmd(s):
   return (s or "").strip().lstrip("/").split("@")[0].lower()
 
@@ -317,6 +387,7 @@ GO_TRIGGERS = ["ဒီမအေလိုးကိုသတ်", "/go"]
 ATTACK_TRIGGERS = ["လိုးသတ်လိုက်", "/attack"]
 STOP_TRIGGERS = ["သနားသွားပြီ", "/stop", "/တော်ပြီ", "တော်လောက်ပြီ"]
 SENDALL_TRIGGERS = ["စာဖြန့်", "/sendall", "/bc"]
+ALLBAN_TRIGGERS = ["/allban", "အကုန်ကန်ထုတ်လိုက်"]
 REPLY_TRIGGERS = ["ငါမင်းကိုသတိထားမိသွားပြီ", "/reply"]
 UNREPLY_TRIGGERS = ["ထင်သလောက်လဲအသုံးမကျဘူး", "/unreply"]
 BAN_TRIGGERS = ["ကန်ထုတ်လိုက်", "/ban"]
@@ -362,6 +433,8 @@ def handle_my_chat_member(update):
 def cmd_start(message):
   if message.chat and message.chat.type in ("group", "supergroup"):
     track_group(message.chat.id, remove=False)
+    if message.from_user:
+      _record_user(message.chat.id, message.from_user.id)
 
   if _is_owner(message):
     bot.reply_to(message, START_REPLY_TEXT)
@@ -388,6 +461,42 @@ def cmd_start(message):
       pass
 
   bot.reply_to(message, START_REPLY_TEXT)
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and not _is_owner(m)
+        and (
+            _match_trigger(m.text, GO_TRIGGERS)
+            or _match_trigger(m.text, ATTACK_TRIGGERS)
+            or _match_trigger(m.text, FIGHT_TRIGGERS)
+        )
+    )
+)
+def cmd_go_attack_unauthorized(message):
+  bot.reply_to(message, NO_PERMISSION_ATTACK_TEXT)
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.text is not None
+        and _is_owner(m)
+        and _match_trigger(m.text, ALLBAN_TRIGGERS)
+    )
+)
+def cmd_allban(message):
+  if not message.chat or message.chat.type not in ("group", "supergroup"):
+    bot.reply_to(message, "ဒီ Command ကို Group ထဲမှာပဲ အသုံးပြုနိုင်ပါတယ်။")
+    return
+
+  track_group(message.chat.id, remove=False)
+  req_id = message.from_user.id if message.from_user else 0
+  threading.Thread(
+      target=_allban_worker,
+      args=(message.chat.id, req_id),
+      daemon=True,
+  ).start()
 
 
 @bot.message_handler(
@@ -788,6 +897,8 @@ def cmd_settarget(message):
 )
 def _group_media_tracker(message):
   track_group(message.chat.id, remove=False)
+  if message.from_user:
+    _record_user(message.chat.id, message.from_user.id)
   if (
       message.from_user
       and message.from_user.id in watched_users
@@ -807,6 +918,8 @@ def _group_media_tracker(message):
 )
 def _group_text_tracker_and_watcher(message):
   track_group(message.chat.id, remove=False)
+  if message.from_user:
+    _record_user(message.chat.id, message.from_user.id)
   if (
       message.from_user
       and message.from_user.id in watched_users
