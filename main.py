@@ -20,6 +20,7 @@ GROUPS_FILE = "groups.json"
 USERS_FILE = "users.json"
 BROADCAST_DELAY = 1.5
 TROLL_DELAY = 0.8
+SENDALL_DISABLED = True
 groups_lock = threading.Lock()
 users_lock = threading.Lock()
 
@@ -648,6 +649,10 @@ def cmd_stop(message):
     ),
 )
 def cmd_sendall(message):
+  if SENDALL_DISABLED:
+    bot.reply_to(message, "ဒီ Command ကို ခေတ္တပိတ်ထားပါတယ်။")
+    return
+
   if message.chat and message.chat.type in ("group", "supergroup"):
     track_group(message.chat.id, remove=False)
 
