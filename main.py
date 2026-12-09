@@ -535,7 +535,7 @@ def cmd_start(message):
       _record_user(message.chat.id, message.from_user.id)
 
   if _is_owner(message):
-    bot.reply_to(message, START_REPLY_TEXT)
+    bot.reply_to(message, "မင်းက Permissions ရပြီးသွားပါပီ Botကို စတင်အသုံးပြုနိုင်ပါပြီ")
     return
 
   u = message.from_user
@@ -717,7 +717,7 @@ def cmd_reply(message):
 )
 def cmd_unreply(message):
   active_reply_loop[message.chat.id] = False
-  bot.reply_to(message, "ရပ်လိုက်ပြီ။")
+  bot.reply_to(message, "အမိန့်အတိုင်းပါ။")
 
 
 @bot.message_handler(
