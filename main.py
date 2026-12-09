@@ -256,6 +256,28 @@ def _send_safe(chat_id, text, reply_to_id=None, parse_mode=None):
       return False
 
 
+def _send_photo_safe(chat_id, photo_file_id, caption=None):
+  while True:
+    try:
+      if caption:
+        bot.send_photo(chat_id, photo_file_id, caption=caption)
+      else:
+        bot.send_photo(chat_id, photo_file_id)
+      return True
+    except telebot.apihelper.ApiTelegramException as e:
+      if getattr(e, "error_code", None) == 429:
+        wait_sec = (
+            getattr(e, "result_json", {})
+            .get("parameters", {})
+            .get("retry_after", 5)
+        )
+        time.sleep(wait_sec + 0.2)
+        continue
+      return False
+    except Exception:
+      return False
+
+
 def _attack_worker(chat_id, mention_str, reply_to_id):
   max_count = 150
   count = 0
@@ -299,11 +321,13 @@ def _watch_worker(chat_id, target_msg_id, mention_str):
     time.sleep(TROLL_DELAY)
 
 
-def _send_bc_message(gid, text):
+def _send_bc_message(gid, text, photo_file_id=None):
+  if photo_file_id:
+    return _send_photo_safe(gid, photo_file_id, caption=text or None)
   return _send_safe(gid, text)
 
 
-def _broadcast_worker(chat_id, announcement):
+def _broadcast_worker(chat_id, announcement, photo_file_id=None):
   group_targets = get_tracked_groups()
   user_targets = get_tracked_start_users()
   all_targets = []
@@ -333,7 +357,7 @@ def _broadcast_worker(chat_id, announcement):
   sent = 0
   failed = 0
   for target_id in all_targets:
-    if _send_bc_message(target_id, announcement):
+    if _send_bc_message(target_id, announcement, photo_file_id=photo_file_id):
       sent += 1
     else:
       failed += 1
@@ -616,25 +640,33 @@ def cmd_stop(message):
 
 
 @bot.message_handler(
+    content_types=["text", "photo"],
     func=lambda m: (
-        m.text is not None
+        (m.text or m.caption) is not None
         and _is_owner(m)
-        and _match_trigger(m.text, SENDALL_TRIGGERS)
-    )
+        and _match_trigger(m.text or m.caption, SENDALL_TRIGGERS)
+    ),
 )
 def cmd_sendall(message):
   if message.chat and message.chat.type in ("group", "supergroup"):
     track_group(message.chat.id, remove=False)
 
-  announcement = _extract_arg(message.text, SENDALL_TRIGGERS)
-  if (
-      not announcement
-      and message.reply_to_message
-      and message.reply_to_message.text
-  ):
-    announcement = message.reply_to_message.text.strip()
+  raw_cmd_text = message.text if message.text is not None else (message.caption or "")
+  announcement = _extract_arg(raw_cmd_text, SENDALL_TRIGGERS)
 
-  if not announcement:
+  photo_file_id = None
+  if message.photo:
+    photo_file_id = message.photo[-1].file_id
+
+  if message.reply_to_message:
+    if not photo_file_id and message.reply_to_message.photo:
+      photo_file_id = message.reply_to_message.photo[-1].file_id
+    if not announcement:
+      rep_text = message.reply_to_message.text or message.reply_to_message.caption
+      if rep_text:
+        announcement = rep_text.strip()
+
+  if not announcement and not photo_file_id:
     bot.reply_to(
         message, "ကြေငြာစာ ထည့်ပို့ပါ — ဥပမာ `စာဖြန့် မင်္ဂလာပါ`"
     )
@@ -642,7 +674,7 @@ def cmd_sendall(message):
 
   threading.Thread(
       target=_broadcast_worker,
-      args=(message.chat.id, announcement),
+      args=(message.chat.id, announcement, photo_file_id),
       daemon=True,
   ).start()
 
